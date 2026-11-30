@@ -1,0 +1,28 @@
+{
+  "name": "las-noches-bot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bot do servidor LAS NOCHES: pedidos de tópicos, aprovação da moderação e painel de escolha.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/index.js",
+    "deploy": "node --env-file-if-exists=.env deploy-commands.js",
+    "check": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "node --test",
+    "verify": "npm run check && npm run lint && npm test"
+  },
+  "dependencies": {
+    "discord.js": "14.28.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.4",
+    "eslint": "10.16.0",
+    "globals": "17.14.0",
+    "typescript": "7.0.2"
+  }
+}
