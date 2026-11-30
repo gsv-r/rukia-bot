@@ -413,7 +413,7 @@ O projeto estará pronto quando:
 - A atualização das escolhas preserva `membro`, `moderador` e quaisquer outros cargos que não pertençam ao sistema de tópicos.
 - A exclusão de um tópico pela moderação faz com que ele deixe de aparecer no painel, sem recriação automática indesejada.
 - Falhas parciais podem ser recuperadas sem duplicar recursos.
-- `npm run check` executa `tsc --noEmit` com `checkJs` habilitado e não gera arquivos compilados.
+- `bun run check` executa `tsc --noEmit` com `checkJs` habilitado e não gera arquivos compilados.
 
 ## 16. Referências técnicas
 

@@ -20,8 +20,8 @@ Estado atual: base do projeto (especificação, diretrizes para IA e skills). O 
 
 ```bash
 cp .env.example .env   # preencha os quatro valores
-npm install
-npm run verify
+bun install
+bun run verify
 ```
 
 Variáveis: `DISCORD_TOKEN`, `GUILD_ID`, `MODERATOR_ROLE_ID`, `MEMBER_ROLE_ID`. O `.env` nunca vai para o Git.
@@ -29,6 +29,6 @@ Variáveis: `DISCORD_TOKEN`, `GUILD_ID`, `MODERATOR_ROLE_ID`, `MEMBER_ROLE_ID`. 
 ## Execução
 
 ```bash
-npm run deploy   # registra os slash commands
-npm start        # inicia o bot (uma única instância)
+bun run deploy   # registra os slash commands
+bun run start    # inicia o bot (uma única instância)
 ```

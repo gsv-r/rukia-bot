@@ -70,7 +70,7 @@ Valide por ID de cargo, com os dados da própria interação, a cada interação
 
 ## Dependências
 
-- Versões exatas e `package-lock.json` versionado. Rode `npm audit` ao atualizar.
+- Versões exatas e `bun.lock` versionado. Rode `bun audit` ao atualizar.
 - Sem scripts de instalação de pacotes desconhecidos. Dependência nova exige aprovação.
 
 ## Checklist

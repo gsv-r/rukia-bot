@@ -52,7 +52,7 @@ Qualquer código que receba uma `interaction`. Autorização e permissões em de
 - Registre no servidor (`Routes.applicationGuildCommands`), pois o bot é de um servidor só e a atualização é imediata (extensão E8).
 - O ID da aplicação depende da pendência P2 em `docs/decisoes.md`. Não invente uma variável de ambiente sem aprovação.
 - `setDefaultMemberPermissions` melhora a interface, mas não substitui a checagem de cargo no código.
-- O script é executado manualmente (`npm run deploy`), nunca no start do bot.
+- O script é executado manualmente (`bun run deploy`), nunca no start do bot.
 
 ## Checklist
 

@@ -14,16 +14,16 @@ Bot de Discord exclusivo do servidor LAS NOCHES. Um único fluxo: o membro pede 
 ## Comandos
 
 ```bash
-npm install       # instala conforme o package-lock.json
-npm run check     # tsc --noEmit com checkJs
-npm run lint      # ESLint
-npm test          # node --test
-npm run verify    # check + lint + test
-npm start         # inicia o bot (lê .env se existir)
-npm run deploy    # registra os slash commands no servidor
+bun install       # instala conforme o bun.lock
+bun run check     # tsc --noEmit com checkJs
+bun run lint      # ESLint
+bun run test      # node --test
+bun run verify    # check + lint + test
+bun run start     # inicia o bot (lê .env se existir)
+bun run deploy    # registra os slash commands no servidor
 ```
 
-`npm run check` só passa depois que existir ao menos um arquivo `.js` em `src/` (o `tsc` acusa erro TS18003 sem entradas).
+`bun run check` só passa depois que existir ao menos um arquivo `.js` em `src/` (o `tsc` acusa erro TS18003 sem entradas).
 
 ## Stack
 
@@ -64,7 +64,7 @@ las-noches-bot/
 1. Leia a especificação e as skills da tarefa (tabela abaixo) antes de escrever código.
 2. Proponha antes de alterar. Para decisão de arquitetura, dependência, permissão, intent ou escopo, descreva a proposta em poucas linhas e espere aprovação.
 3. Faça mudanças pequenas, uma preocupação por vez.
-4. Rode `npm run verify` antes de dizer que algo está pronto. Relate o resultado real e o que não foi verificado.
+4. Rode `bun run verify` antes de dizer que algo está pronto. Relate o resultado real e o que não foi verificado.
 5. Se a mudança deixar a especificação ou `docs/decisoes.md` desatualizados, proponha a edição no mesmo trabalho.
 
 ## Limites
@@ -90,6 +90,7 @@ Nunca:
 - Sobrescrever personalizações manuais das categorias de tópicos.
 - Escrever token ou segredo em arquivo versionado, log ou mensagem do Discord.
 - Testar no servidor de produção. Use um servidor de teste com outro token.
+- Nunca usar npm, npx, yarn ou pnpm. Só bun.
 
 ## Convenções
 
@@ -116,7 +117,7 @@ Leia a SKILL.md completa da área antes de implementar nela.
 
 ## Definição de pronto
 
-- `npm run verify` executado e sem erros, com o resultado informado.
+- `bun run verify` executado e sem erros, com o resultado informado.
 - Comportamento conferido contra os critérios de aceitação da seção 15 da especificação.
 - Fluxos afetados testados no servidor de teste, ou a lacuna declarada.
 - Sem segredo, `console.log` de depuração ou código morto no diff.

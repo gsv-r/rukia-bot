@@ -10,6 +10,7 @@ Registro do que foi aprovado, do que ainda precisa de decisão e do que foi veri
 | D2 | Instruções em PT-BR, identificadores de código em inglês, mensagens do bot em PT-BR. |
 | D3 | O repositório inclui `package.json`, `tsconfig.json`, `.gitignore` e `.env.example` (configuração, sem código do bot). |
 | D4 | Testes com `node:test` (sem dependência) e ESLint. Prettier fora. |
+| D5 | Gerenciador de pacotes apenas `bun`. Proibido `npm`, `npx`, `yarn` e `pnpm`. |
 | S1 | Hierarquia de cargos: `moderador` e `membro` acima do cargo do bot, e o cargo do bot acima dos cargos de tópicos. |
 | S2 | Nomes de tópico reservados são bloqueados. |
 | S3 | Normalização: remove acentos, aceita só `a-z`, `0-9` e hífen, de 2 a 32 caracteres. |
@@ -53,7 +54,7 @@ Pontos que a especificação não cobre e que as skills já tratam. Se discordar
 
 | Item | Resultado | Fonte |
 |---|---|---|
-| discord.js estável | 14.28.1, `engines.node >= 18`. A linha 15 está em pré-lançamento. | `npm view discord.js` e discordjs.guide/v15 |
+| discord.js estável | 14.28.1, `engines.node >= 18`. A linha 15 está em pré-lançamento. | `bun info discord.js` e discordjs.guide/v15 |
 | Evento de início | Em 14.28.1, `Events.ClientReady` vale `clientReady`. Usar a constante. | teste local |
 | `ephemeral` em respostas | Depreciado. Usar `flags: MessageFlags.Ephemeral`. | discordjs.guide |
 | Prazos de interação | 3 s para a primeira resposta, 15 min de token depois. | docs.discord.com, Receiving and Responding |

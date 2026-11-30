@@ -16,7 +16,7 @@ Ao final de toda tarefa, ao escrever testes, ao revisar e ao mexer em dependênc
 ## Verificação obrigatória
 
 ```bash
-npm run verify    # tsc --noEmit, eslint e node --test
+bun run verify    # tsc --noEmit, eslint e node --test
 ```
 
 - Informe o que foi executado e o resultado real. Nunca diga que passou sem ter rodado.
@@ -63,15 +63,15 @@ Use um servidor e um bot de teste, com `.env` próprio. Nunca teste no servidor 
 ## Dependências
 
 - Adicionar ou trocar exige aprovação, com o motivo e a alternativa sem dependência.
-- Versões exatas, `package-lock.json` versionado, `npm audit` depois de atualizar.
-- Atualização: ler as notas de versão, rodar `npm run verify`, testar no servidor de teste.
+- Versões exatas, `bun.lock` versionado, `bun audit` depois de atualizar.
+- Atualização: ler as notas de versão, rodar `bun run verify`, testar no servidor de teste.
 - Mantenha `@types/node` na mesma versão maior do Node alvo.
 - Antes de trocar a versão do Node, confirme o status em https://nodejs.org/en/about/previous-releases (use LTS ativo ou de manutenção).
 - Não migre para a v15 do discord.js sem aprovação.
 
 ## Definição de pronto
 
-- `npm run verify` executado e sem erros, com o resultado relatado.
+- `bun run verify` executado e sem erros, com o resultado relatado.
 - Critérios de aceitação afetados conferidos, no teste manual ou com a lacuna declarada.
 - Sem segredo nem código morto no diff.
 - Documentação atualizada.

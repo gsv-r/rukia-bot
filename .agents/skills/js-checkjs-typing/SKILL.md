@@ -1,6 +1,6 @@
 ---
 name: js-checkjs-typing
-description: Use quando for escrever ou revisar JavaScript do projeto, anotar tipos com JSDoc, ajustar imports ESM, ou quando o npm run check (tsc --noEmit) reportar erro.
+description: Use quando for escrever ou revisar JavaScript do projeto, anotar tipos com JSDoc, ajustar imports ESM, ou quando o bun run check (tsc --noEmit) reportar erro.
 ---
 
 # JavaScript com checagem de tipos (checkJs)
@@ -11,7 +11,7 @@ Escrever JavaScript ESM simples, executado direto pelo Node, com o TypeScript ap
 
 ## Quando usar
 
-Em qualquer arquivo `.js` do projeto e ao corrigir erros de `npm run check`.
+Em qualquer arquivo `.js` do projeto e ao corrigir erros de `bun run check`.
 
 ## Regras de ESM
 
@@ -42,8 +42,8 @@ Em qualquer arquivo `.js` do projeto e ao corrigir erros de `npm run check`.
 ## Versões
 
 - `@types/node` com a mesma versão maior do Node alvo (hoje 24). Com `@types/node` 26 o `tsc` falhou em um tipo de `@sapphire/shapeshift`, dependência do discord.js. Não resolva com `skipLibCheck` sem aprovação.
-- `npm run check` precisa de ao menos um `.js` em `src/` ou em `deploy-commands.js`. Sem entradas, o `tsc` termina com TS18003.
-- TypeScript e discord.js com versão exata. Atualize de propósito, com `npm run verify` depois.
+- `bun run check` precisa de ao menos um `.js` em `src/` ou em `deploy-commands.js`. Sem entradas, o `tsc` termina com TS18003.
+- TypeScript e discord.js com versão exata. Atualize de propósito, com `bun run verify` depois.
 
 ## Estilo (ESLint)
 
@@ -53,7 +53,7 @@ Em qualquer arquivo `.js` do projeto e ao corrigir erros de `npm run check`.
 
 ## Checklist
 
-- `npm run check` e `npm run lint` passam?
+- `bun run check` e `bun run lint` passam?
 - Nenhum `any`, `@ts-ignore` ou asserção de não nulo?
 - Imports relativos com `.js`?
 - Funções exportadas têm JSDoc com `@param` e `@returns`?
