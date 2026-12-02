@@ -1,7 +1,8 @@
 import { ChannelType } from 'discord.js';
 
 export const SERVER_CATEGORY_NAME = 'SERVIDOR';
-export const EXPERIENCE_CHANNEL_NAME = 'experiencia';
+export const EXPERIENCE_CHANNEL_NAME = 'sua-experiencia';
+export const EXPERIENCE_CHANNEL_ID = '1577610131187826699';
 export const APPROVAL_CHANNEL_NAME = 'aprovar';
 
 /**

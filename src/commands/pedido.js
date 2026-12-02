@@ -9,10 +9,10 @@ import { SlashCommandBuilder } from 'discord.js';
  */
 export const pedido = new SlashCommandBuilder()
   .setName('pedido')
-  .setDescription('Solicitar a criação de um novo tópico.')
+  .setDescription('Pedir um novo tópico no servidor.')
   .addStringOption((option) =>
     option
       .setName('tópico')
-      .setDescription('Nome do tópico.')
+      .setDescription('Qual tópico você quer pedir?')
       .setRequired(true),
   );

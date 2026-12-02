@@ -42,7 +42,7 @@ Pontos que a especificação não cobre e que as skills já tratam. Aprovados pe
 | E4 | Nomes reservados incluem também `everyone` e `here`. | `topic-identity` | Implementada no código e testes automatizados; homologação Discord real pendente. |
 | E5 | Contrato do registro de pedido: E5 v2 aprovado (rodapé `las-noches:pedido:v2`, campos Tópico/Solicitante/Status/Moderador/Progresso/Checkpoint/Último motivo); leitura compatível com v1 legado (`las-noches:pedido:v1`), sem retomada automática de v1 sem checkpoint verificável. | `request-approval-flow` | Implementada no código e testes automatizados; homologação Discord real pendente. |
 | E6 | Intervalo entre pedidos do mesmo membro: 30 segundos, em constante configurável. | `request-approval-flow` | Implementada no código e testes automatizados; homologação Discord real pendente. |
-| E7 | Em `#experiencia`, negar a `membro` também criar threads e enviar mensagens em threads. | `permissions-security` | Implementada no código e testes automatizados; homologação Discord real pendente. |
+| E7 | Em `#sua-experiencia`, negar a `membro` também criar threads e enviar mensagens em threads. | `permissions-security` | Implementada no código e testes automatizados; homologação Discord real pendente. |
 | E8 | Comandos slash registrados só no servidor (guild commands), com atualização imediata. | `discord-interactions` | Implementada no código e testes automatizados; homologação Discord real pendente. |
 
 ## Pendências para decisão
@@ -93,14 +93,14 @@ Estas pendências são técnicas/homologação, não decisões de produto a reab
 
 1. **Setup idempotente e recuperação da estrutura fixa**
    - Pré-condições: bot com permissões mínimas necessárias; `GUILD_ID`/cargos-base válidos; acesso ao servidor de teste.
-   - Procedimento: iniciar bot; confirmar `SERVIDOR/#experiencia/#aprovar/painel`; iniciar novamente; apagar `#aprovar` e mensagem do painel; reiniciar.
+   - Procedimento: iniciar bot; confirmar `SERVIDOR/#sua-experiencia/#aprovar/painel`; iniciar novamente; apagar `#aprovar` e mensagem do painel; reiniciar.
    - Esperado: sem duplicação; recursos fixos reparados; painel único; tópicos não afetados.
    - Evidência: logs `[setup/bootstrap]`, IDs de canais/mensagens antes/depois, screenshots.
    - Interrupção: duplicata criada, tópico alterado, ou setup em loop/escrita cega.
 
 2. **Hierarquia e permissões do bot, membro e moderador**
    - Pré-condições: cargos-base existentes; bot instalado.
-   - Procedimento: inspecionar hierarquia e permissões efetivas; testar conta membro em `#experiencia` e tentativa de acesso a `#aprovar`.
+   - Procedimento: inspecionar hierarquia e permissões efetivas; testar conta membro em `#sua-experiencia` e tentativa de acesso a `#aprovar`.
    - Esperado: bot sem Administrator; bot acima dos cargos de tópico e abaixo de moderador/membro conforme S1; membro não vê `#aprovar`.
    - Evidência: screenshots de roles/perms, teste de visibilidade.
    - Interrupção: Administrator detectado, cargos-base alterados, ou membro acessa `#aprovar`.

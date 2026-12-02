@@ -101,7 +101,14 @@ export async function bootstrapGuild(deps) {
     }
 
     try {
-      result.panel = await ensurePanel({ channel: experienceChannel, botUserId, logger });
+      result.panel = await ensurePanel({
+        channel: experienceChannel,
+        guild,
+        botUserId,
+        memberRoleId: config.memberRoleId,
+        moderatorRoleId: config.moderatorRoleId,
+        logger,
+      });
     } catch {
       result.blockers.push('panel_excecao');
       log(logger, 'error', scope, 'ensurePanel falhou', { guildId });

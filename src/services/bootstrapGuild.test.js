@@ -3,10 +3,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { OverwriteType, PermissionFlagsBits } from 'discord.js';
+import { ChannelType } from 'discord.js';
 import { bootstrapGuild } from './bootstrapGuild.js';
 import { registerReady } from '../events/ready.js';
 import { registerGuildCreate } from '../events/guildCreate.js';
 import { _resetGuildLocksForTests } from './guildLock.js';
+import { EXPERIENCE_CHANNEL_ID } from './fixedChannels.js';
 
 const GUILD_ID = '100000000000000001';
 const BOT_ID = '100000000000000002';
@@ -26,7 +28,7 @@ function makeOverwrite(id, type, allow = 0n, deny = 0n) {
 function makeChannel({ id, name, type, parentId = null, overwrites = [] }) {
   const map = new Map(overwrites.map((o) => [o.id, o]));
   const messages = [];
-  return {
+  const channel = {
     id, name, type, parentId,
     permissionOverwrites: {
       cache: { get: (k) => map.get(k) },
@@ -61,10 +63,16 @@ function makeChannel({ id, name, type, parentId = null, overwrites = [] }) {
       messages.push(msg);
       return msg;
     },
+    edit: async (data = {}) => {
+      if (typeof data.name === 'string') channel.name = data.name;
+      if (data.parent !== undefined) channel.parentId = data.parent;
+      return channel;
+    },
   };
+  return channel;
 }
 
-function makeGuild({ id = GUILD_ID, delayMs = 0 } = {}) {
+function makeGuild({ id = GUILD_ID, delayMs = 0, includeExperience = true } = {}) {
   const channelMap = new Map();
   const roleMap = new Map([
     [MEMBER_ROLE_ID, { id: MEMBER_ROLE_ID, name: 'membro' }],
@@ -72,7 +80,7 @@ function makeGuild({ id = GUILD_ID, delayMs = 0 } = {}) {
   ]);
   let nextId = 500000000000000000n;
   const createCalls = [];
-  return {
+  const guild = {
     id,
     client: { user: { id: BOT_ID } },
     channels: {
@@ -97,6 +105,25 @@ function makeGuild({ id = GUILD_ID, delayMs = 0 } = {}) {
     __createCalls: createCalls,
     __channelMap: channelMap,
   };
+
+  if (includeExperience) {
+    const catId = String(nextId++);
+    const cat = makeChannel({ id: catId, name: 'SERVIDOR', type: ChannelType.GuildCategory, overwrites: [
+      makeOverwrite(GUILD_ID, OverwriteType.Role, 0n, PermissionFlagsBits.ViewChannel),
+      makeOverwrite(MOD_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel, 0n),
+      makeOverwrite(BOT_ID, OverwriteType.Member, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ManageChannels, 0n),
+    ] });
+    channelMap.set(catId, cat);
+    const exp = makeChannel({ id: EXPERIENCE_CHANNEL_ID, name: 'experiencia', type: ChannelType.GuildText, parentId: catId, overwrites: [
+      makeOverwrite(GUILD_ID, OverwriteType.Role, 0n, PermissionFlagsBits.ViewChannel),
+      makeOverwrite(MEMBER_ROLE_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.SendMessages | PermissionFlagsBits.CreatePublicThreads | PermissionFlagsBits.CreatePrivateThreads | PermissionFlagsBits.SendMessagesInThreads),
+      makeOverwrite(MOD_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory, 0n),
+      makeOverwrite(BOT_ID, OverwriteType.Member, PermissionFlagsBits.SendMessages | PermissionFlagsBits.EmbedLinks | PermissionFlagsBits.ReadMessageHistory | PermissionFlagsBits.ViewChannel, 0n),
+    ] });
+    channelMap.set(EXPERIENCE_CHANNEL_ID, exp);
+  }
+
+  return guild;
 }
 
 test('bootstrapGuild: ready e guildCreate na mesma guild não executam setup simultaneamente', async () => {

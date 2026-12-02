@@ -2,6 +2,7 @@ import { Client, GatewayIntentBits } from 'discord.js';
 import { registerReady } from './events/ready.js';
 import { registerGuildCreate } from './events/guildCreate.js';
 import { registerInteractionCreate } from './events/interactionCreate.js';
+import { registerRoleSync } from './events/roleSync.js';
 
 /**
  * Lê uma variável obrigatória sem expor seu valor.
@@ -75,6 +76,7 @@ try {
   registerReady(client, config, console);
   registerGuildCreate(client, config, console);
   registerInteractionCreate(client, config, console);
+  registerRoleSync(client, config, console);
 
   await client.login(token);
 } catch (error) {

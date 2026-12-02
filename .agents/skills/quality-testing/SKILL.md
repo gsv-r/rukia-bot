@@ -53,7 +53,7 @@ Usar servidor e bot de teste separados de produção. Não declarar concluído s
 ### Sequência mínima verificável
 
 1. **Setup idempotente e recuperação da estrutura fixa**
-   - Pré: bot no servidor de teste com permissões mínimas; `SERVIDOR/#experiencia/#aprovar` ausentes ou parcialmente ausentes.
+   - Pré: bot no servidor de teste com permissões mínimas; `SERVIDOR/#sua-experiencia/#aprovar` ausentes ou parcialmente ausentes.
    - Procedimento: iniciar bot duas vezes; apagar `#aprovar` e/ou mensagem do painel; reiniciar.
    - Esperado: recursos fixos recriados/reparados sem duplicação; painel único.
    - Interromper se: duplicatas criadas, recursos de tópico afetados, ou erro de permissão não diagnosticado.

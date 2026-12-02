@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ChannelType, OverwriteType, PermissionFlagsBits } from 'discord.js';
-import { ensureServerSetup, toPermissionOptions, SERVER_CATEGORY_NAME, EXPERIENCE_CHANNEL_NAME, APPROVAL_CHANNEL_NAME } from './serverSetup.js';
+import { ensureServerSetup, toPermissionOptions, SERVER_CATEGORY_NAME, EXPERIENCE_CHANNEL_NAME, EXPERIENCE_CHANNEL_ID, APPROVAL_CHANNEL_NAME } from './serverSetup.js';
 
 const GUILD_ID = '100000000000000001';
 const BOT_ID = '100000000000000002';
@@ -20,7 +20,7 @@ function makeOverwrite(id, type, allow = 0n, deny = 0n) {
 
 function makeChannel({ id, name, type, parentId = null, overwrites = [] }) {
   const map = new Map(overwrites.map((o) => [o.id, o]));
-  return {
+  const channel = {
     id, name, type, parentId,
     permissionOverwrites: {
       cache: { get: (k) => map.get(k) },
@@ -38,7 +38,13 @@ function makeChannel({ id, name, type, parentId = null, overwrites = [] }) {
         map.set(targetId, makeOverwrite(targetId, opts.type ?? existing.type, allow, deny));
       },
     },
+    edit: async (data = {}) => {
+      if (typeof data.name === 'string') channel.name = data.name;
+      if (data.parent !== undefined) channel.parentId = data.parent;
+      return channel;
+    },
   };
+  return channel;
 }
 
 function makeGuild({ channels = [], roles = [] } = {}) {
@@ -76,25 +82,63 @@ function expectedCatOverwrites() {
   ];
 }
 
-test('serverSetup: cria estrutura ausente', async () => {
+function expectedExperienceOverwrites() {
+  return [
+    makeOverwrite(GUILD_ID, OverwriteType.Role, 0n, PermissionFlagsBits.ViewChannel),
+    makeOverwrite(MEMBER_ROLE_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.SendMessages | PermissionFlagsBits.CreatePublicThreads | PermissionFlagsBits.CreatePrivateThreads | PermissionFlagsBits.SendMessagesInThreads),
+    makeOverwrite(MOD_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory, 0n),
+    makeOverwrite(BOT_ID, OverwriteType.Member, PermissionFlagsBits.SendMessages | PermissionFlagsBits.EmbedLinks | PermissionFlagsBits.ReadMessageHistory | PermissionFlagsBits.ViewChannel, 0n),
+  ];
+}
+
+function expectedApprovalOverwrites() {
+  return [
+    makeOverwrite(GUILD_ID, OverwriteType.Role, 0n, PermissionFlagsBits.ViewChannel),
+    makeOverwrite(MOD_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory, 0n),
+    makeOverwrite(BOT_ID, OverwriteType.Member, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.SendMessages | PermissionFlagsBits.EmbedLinks | PermissionFlagsBits.ReadMessageHistory, 0n),
+  ];
+}
+
+function makeExperienceChannel({ id = EXPERIENCE_CHANNEL_ID, name = EXPERIENCE_CHANNEL_NAME, parentId = '100', overwrites = expectedExperienceOverwrites() } = {}) {
+  return makeChannel({ id, name, type: ChannelType.GuildText, parentId, overwrites });
+}
+
+test('serverSetup: cria estrutura ausente exceto experiencia (ID configurado ausente bloqueia sem criar canal)', async () => {
   const guild = makeGuild({ roles: baseRoles() });
   const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
-  assert.equal(res.ok, true);
+  assert.equal(res.ok, false);
   assert.equal(res.resources.category.action, 'created');
-  assert.equal(res.resources.experience.action, 'created');
   assert.equal(res.resources.approval.action, 'created');
+  assert.equal(res.resources.experience.ok, false);
+  assert.equal(res.resources.experience.action, 'blocked');
+  assert.equal(res.resources.experience.reason, 'experience_id_nao_encontrado');
+  assert.ok(res.blockers.some((b) => b.includes(`experience_id_nao_encontrado:${EXPERIENCE_CHANNEL_ID}`)));
+  const all = await guild.channels.fetch();
+  const exps = [...all.values()].filter((c) => c.name === EXPERIENCE_CHANNEL_NAME || c.name === 'experiencia');
+  assert.equal(exps.length, 0);
 });
 
 test('serverSetup: estrutura já existente e correta é idempotente', async () => {
-  const guild = makeGuild({ roles: baseRoles() });
-  await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
-  const orig = guild.channels.create;
+  const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
+  const exp = makeExperienceChannel({ parentId: '100' });
+  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: expectedApprovalOverwrites() });
+  const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp, appr] });
   let createCount = 0;
-  guild.channels.create = async (...args) => { createCount++; return orig(...args); };
+  let editCount = 0;
+  guild.channels.create = async () => { createCount++; throw new Error('should not create'); };
+  const origEditExp = exp.edit.bind(exp);
+  const origEditAppr = appr.edit.bind(appr);
+  const origEditCat = cat.edit.bind(cat);
+  cat.edit = async (...a) => { editCount++; return origEditCat(...a); };
+  exp.edit = async (...a) => { editCount++; return origEditExp(...a); };
+  appr.edit = async (...a) => { editCount++; return origEditAppr(...a); };
   const r2 = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
   assert.equal(r2.ok, true);
   assert.equal(createCount, 0);
+  assert.equal(editCount, 0);
   assert.equal(r2.resources.category.action, 'adopted');
+  assert.equal(r2.resources.experience.action, 'adopted');
+  assert.equal(r2.resources.approval.action, 'adopted');
 });
 
 test('serverSetup: duplicidade detectada, adota mais antigo e não exclui', async () => {
@@ -111,18 +155,25 @@ test('serverSetup: duplicidade detectada, adota mais antigo e não exclui', asyn
   assert.ok(res.blockers.some((b) => b.includes('intervencao_administrativa')));
 });
 
-test('serverSetup: canal com nome igual em outro pai não conta', async () => {
+test('serverSetup: canal de experiencia com ID configurado em pai errado bloqueia sem criar duplicado', async () => {
   const otherCat = makeChannel({ id: '50', name: 'OUTRA', type: ChannelType.GuildCategory, overwrites: [] });
-  const wrong = makeChannel({ id: '60', name: EXPERIENCE_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '50', overwrites: [] });
+  const wrong = makeExperienceChannel({ id: EXPERIENCE_CHANNEL_ID, name: 'experiencia', parentId: '50', overwrites: [] });
   const guild = makeGuild({ roles: baseRoles(), channels: [otherCat, wrong] });
   const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
-  assert.equal(res.ok, true);
-  assert.equal(res.resources.experience.action, 'created');
-  assert.notEqual(res.resources.experience.id, '60');
+  assert.equal(res.ok, false);
+  assert.equal(res.resources.experience.ok, false);
+  assert.equal(res.resources.experience.reason, 'canal_fora_da_categoria_servidor');
+  assert.ok(res.blockers.some((b) => b.includes(`${EXPERIENCE_CHANNEL_NAME}_fora_da_categoria`)));
+  const all = await guild.channels.fetch();
+  const exps = [...all.values()].filter((c) => c.type === 0 && (c.name === EXPERIENCE_CHANNEL_NAME || c.name === 'experiencia'));
+  assert.equal(exps.length, 1);
+  assert.equal(exps[0].id, EXPERIENCE_CHANNEL_ID);
 });
 
 test('serverSetup: falha parcial preserva resultado estruturado', async () => {
-  const guild = makeGuild({ roles: baseRoles() });
+  const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
+  const exp = makeExperienceChannel({ parentId: '100' });
+  const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp] });
   const orig = guild.channels.create;
   guild.channels.create = async (opts) => {
     if (opts.name === APPROVAL_CHANNEL_NAME) { const e = new Error('Missing Access'); e.code = 50001; throw e; }
@@ -137,7 +188,10 @@ test('serverSetup: falha parcial preserva resultado estruturado', async () => {
 });
 
 test('serverSetup: não usa permissionOverwrites.set', async () => {
-  const guild = makeGuild({ roles: baseRoles() });
+  const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
+  const exp = makeExperienceChannel({ parentId: '100' });
+  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: expectedApprovalOverwrites() });
+  const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp, appr] });
   await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
   for (const ch of (await guild.channels.fetch()).values()) {
     assert.equal(ch.permissionOverwrites.set, undefined);
@@ -148,16 +202,12 @@ test('serverSetup: não usa permissionOverwrites.set', async () => {
 test('serverSetup: divergência de permissão é corrigida por edit', async () => {
   const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
   // experience sem overwrite do bot
-  const exp = makeChannel({ id: '101', name: EXPERIENCE_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: [
+  const exp = makeExperienceChannel({ id: EXPERIENCE_CHANNEL_ID, name: EXPERIENCE_CHANNEL_NAME, parentId: '100', overwrites: [
     makeOverwrite(GUILD_ID, OverwriteType.Role, 0n, PermissionFlagsBits.ViewChannel),
     makeOverwrite(MEMBER_ROLE_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.SendMessages | PermissionFlagsBits.CreatePublicThreads | PermissionFlagsBits.CreatePrivateThreads | PermissionFlagsBits.SendMessagesInThreads),
     makeOverwrite(MOD_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory, 0n),
   ] });
-  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: [
-    makeOverwrite(GUILD_ID, OverwriteType.Role, 0n, PermissionFlagsBits.ViewChannel),
-    makeOverwrite(MOD_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory, 0n),
-    makeOverwrite(BOT_ID, OverwriteType.Member, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.SendMessages | PermissionFlagsBits.EmbedLinks | PermissionFlagsBits.ReadMessageHistory, 0n),
-  ] });
+  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: expectedApprovalOverwrites() });
   const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp, appr] });
   const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
   assert.equal(res.ok, true);
@@ -167,7 +217,9 @@ test('serverSetup: divergência de permissão é corrigida por edit', async () =
 });
 
 test('serverSetup: retomada sem duplicação após falha parcial', async () => {
-  const guild = makeGuild({ roles: baseRoles() });
+  const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
+  const exp = makeExperienceChannel({ parentId: '100' });
+  const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp] });
   let failApproval = true;
   const orig = guild.channels.create;
   guild.channels.create = async (opts) => {
@@ -204,27 +256,23 @@ test('serverSetup: categoria SERVIDOR duplicada bloqueia sem qualquer escrita', 
   assert.deepEqual(res.resources.category.details.candidateIds.sort(), ['100', '200']);
 });
 
-test('serverSetup: experiencia duplicado dentro da categoria bloqueia', async () => {
+test('serverSetup: experiencia duplicado por nome dentro da categoria bloqueia sem modificar candidatos', async () => {
   const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
-  const e1 = makeChannel({ id: '101', name: EXPERIENCE_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: [] });
+  const e1 = makeExperienceChannel({ id: EXPERIENCE_CHANNEL_ID, name: 'experiencia', parentId: '100', overwrites: [] });
   const e2 = makeChannel({ id: '102', name: EXPERIENCE_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: [] });
+  let edits = 0;
+  for (const c of [e1, e2]) { const o = c.permissionOverwrites.edit; c.permissionOverwrites.edit = async (...a) => { edits++; return o(...a); }; }
   const guild = makeGuild({ roles: baseRoles(), channels: [cat, e1, e2] });
   const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
   assert.equal(res.ok, false);
   assert.equal(res.resources.experience.ok, false);
-  assert.equal(res.resources.experience.reason, 'experiencia_duplicado');
-  assert.deepEqual(res.resources.experience.details.candidateIds, ['101', '102']);
-  assert.ok(res.blockers.some((b) => b.includes('experiencia_duplicado')));
+  assert.ok(res.blockers.some((b) => b.includes(`${EXPERIENCE_CHANNEL_NAME}_duplicado`)));
+  assert.equal(edits, 0);
 });
 
 test('serverSetup: aprovar duplicado dentro da categoria bloqueia', async () => {
   const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
-  const e = makeChannel({ id: '101', name: EXPERIENCE_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: [
-    makeOverwrite(GUILD_ID, OverwriteType.Role, 0n, PermissionFlagsBits.ViewChannel),
-    makeOverwrite(MEMBER_ROLE_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.SendMessages | PermissionFlagsBits.CreatePublicThreads | PermissionFlagsBits.CreatePrivateThreads | PermissionFlagsBits.SendMessagesInThreads),
-    makeOverwrite(MOD_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory, 0n),
-    makeOverwrite(BOT_ID, OverwriteType.Member, PermissionFlagsBits.SendMessages | PermissionFlagsBits.EmbedLinks | PermissionFlagsBits.ReadMessageHistory | PermissionFlagsBits.ViewChannel, 0n),
-  ] });
+  const e = makeExperienceChannel({ parentId: '100' });
   const a1 = makeChannel({ id: '103', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: [] });
   const a2 = makeChannel({ id: '104', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: [] });
   const guild = makeGuild({ roles: baseRoles(), channels: [cat, e, a1, a2] });
@@ -234,41 +282,42 @@ test('serverSetup: aprovar duplicado dentro da categoria bloqueia', async () => 
   assert.deepEqual(res.resources.approval.details.candidateIds, ['103', '104']);
 });
 
-test('serverSetup: candidatos não são modificados quando existe duplicidade', async () => {
-  let edits = 0;
+test('serverSetup: ID configurado de experiencia ausente bloqueia sem criar canal duplicado', async () => {
   const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
-  const e1 = makeChannel({ id: '101', name: EXPERIENCE_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: [] });
-  const e2 = makeChannel({ id: '102', name: EXPERIENCE_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: [] });
-  for (const c of [e1, e2]) { const o = c.permissionOverwrites.edit; c.permissionOverwrites.edit = async (...a) => { edits++; return o(...a); }; }
-  const guild = makeGuild({ roles: baseRoles(), channels: [cat, e1, e2] });
+  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: expectedApprovalOverwrites() });
+  const guild = makeGuild({ roles: baseRoles(), channels: [cat, appr] });
+  let createCount = 0;
+  const origCreate = guild.channels.create;
+  guild.channels.create = async (opts) => { createCount++; return origCreate(opts); };
   const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
   assert.equal(res.ok, false);
-  assert.equal(edits, 0);
+  assert.equal(res.resources.experience.reason, 'experience_id_nao_encontrado');
+  assert.ok(res.blockers.some((b) => b.includes(`experience_id_nao_encontrado:${EXPERIENCE_CHANNEL_ID}`)));
+  assert.equal(createCount, 0);
 });
 
 test('serverSetup: falha no edit retorna blocker', async () => {
   const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
-  const exp = makeChannel({ id: '101', name: EXPERIENCE_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: [] });
+  const exp = makeExperienceChannel({ name: 'experiencia', parentId: '100', overwrites: [] });
   exp.permissionOverwrites.edit = async () => { const e = new Error('Missing Access'); e.code = 50001; throw e; };
-  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: [
-    makeOverwrite(GUILD_ID, OverwriteType.Role, 0n, PermissionFlagsBits.ViewChannel),
-    makeOverwrite(MOD_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory, 0n),
-    makeOverwrite(BOT_ID, OverwriteType.Member, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.SendMessages | PermissionFlagsBits.EmbedLinks | PermissionFlagsBits.ReadMessageHistory, 0n),
-  ] });
+  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: expectedApprovalOverwrites() });
   const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp, appr] });
   const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
   assert.equal(res.ok, false);
   assert.equal(res.resources.experience.ok, false);
-  assert.ok(res.blockers.some((b) => b.includes('experiencia_permissoes_falhou')));
+  assert.ok(res.blockers.some((b) => b.includes(`${EXPERIENCE_CHANNEL_NAME}_permissoes_falhou`) || b.includes(`${EXPERIENCE_CHANNEL_NAME}_rename_falhou`)));
 });
 
 test('serverSetup: falha no fetch posterior retorna blocker', async () => {
-  const guild = makeGuild({ roles: baseRoles() });
+  const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
+  const exp = makeExperienceChannel({ parentId: '100' });
+  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: expectedApprovalOverwrites() });
+  const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp, appr] });
   const res1 = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
   assert.equal(res1.ok, true);
   const orig = guild.channels.fetch;
   let n = 0;
-  guild.channels.fetch = async () => { n++; if (n >= 2) throw new Error('fetch failed'); return orig(); };
+  guild.channels.fetch = async (id) => { n++; if (n >= 2) throw new Error('fetch failed'); return orig(id); };
   const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
   assert.equal(res.ok, false);
   assert.ok(res.blockers.some((b) => b.includes('verificacao_final_falhou')));
@@ -277,18 +326,14 @@ test('serverSetup: falha no fetch posterior retorna blocker', async () => {
 
 test('serverSetup: divergência após edição retorna ok:false', async () => {
   const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
-  const exp = makeChannel({ id: '101', name: EXPERIENCE_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: [] });
+  const exp = makeExperienceChannel({ name: 'experiencia', parentId: '100', overwrites: [] });
   exp.permissionOverwrites.edit = async () => {};
-  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: [
-    makeOverwrite(GUILD_ID, OverwriteType.Role, 0n, PermissionFlagsBits.ViewChannel),
-    makeOverwrite(MOD_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory, 0n),
-    makeOverwrite(BOT_ID, OverwriteType.Member, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.SendMessages | PermissionFlagsBits.EmbedLinks | PermissionFlagsBits.ReadMessageHistory, 0n),
-  ] });
+  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: expectedApprovalOverwrites() });
   const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp, appr] });
   const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
   assert.equal(res.ok, false);
   assert.equal(res.resources.experience.ok, false);
-  assert.ok(res.blockers.some((b) => b.includes('experiencia_permissoes_divergentes')));
+  assert.ok(res.blockers.some((b) => b.includes(`${EXPERIENCE_CHANNEL_NAME}_permissoes_divergentes`)));
 });
 
 test('serverSetup: bit esperado não representável bloqueia', async () => {
@@ -316,7 +361,9 @@ test('serverSetup: bits não administrados do mesmo overwrite são preservados',
     makeOverwrite(MOD_ID, OverwriteType.Role, PermissionFlagsBits.ViewChannel | extra, 0n),
     makeOverwrite(BOT_ID, OverwriteType.Member, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ManageChannels, 0n),
   ] });
-  const guild = makeGuild({ roles: baseRoles(), channels: [cat] });
+  const exp = makeExperienceChannel({ parentId: '100' });
+  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: expectedApprovalOverwrites() });
+  const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp, appr] });
   const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
   assert.equal(res.ok, true);
   const modOw = cat.permissionOverwrites.cache.get(MOD_ID);
@@ -331,7 +378,9 @@ test('serverSetup: outros subjects não são alterados', async () => {
     makeOverwrite(BOT_ID, OverwriteType.Member, PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ManageChannels, 0n),
     makeOverwrite(otherId, OverwriteType.Role, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks),
   ] });
-  const guild = makeGuild({ roles: baseRoles(), channels: [cat] });
+  const exp = makeExperienceChannel({ parentId: '100' });
+  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: expectedApprovalOverwrites() });
+  const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp, appr] });
   const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
   assert.equal(res.ok, true);
   const other = cat.permissionOverwrites.cache.get(otherId);
@@ -340,55 +389,66 @@ test('serverSetup: outros subjects não são alterados', async () => {
   assert.equal((other.deny.bitfield & PermissionFlagsBits.EmbedLinks) === PermissionFlagsBits.EmbedLinks, true);
 });
 
-test('serverSetup: criacao experiencia nao envia denies de threads e aplica via edit', async () => {
-  const guild = makeGuild({ roles: baseRoles() });
-  const createCalls = [];
-  const orig = guild.channels.create;
-  guild.channels.create = async (opts) => {
-    createCalls.push(opts);
-    return orig(opts);
-  };
+test('serverSetup: adota canal de experiencia pelo ID configurado e preserva ID', async () => {
+  const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
+  const exp = makeExperienceChannel({ id: EXPERIENCE_CHANNEL_ID, name: 'experiencia', parentId: '100' });
+  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: expectedApprovalOverwrites() });
+  const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp, appr] });
   const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
   assert.equal(res.ok, true);
-  const expCreate = createCalls.find((o) => o.name === EXPERIENCE_CHANNEL_NAME);
-  assert.ok(expCreate);
-  const memberCreate = expCreate.permissionOverwrites.find((o) => o.id === MEMBER_ROLE_ID);
-  const createDenyBits = (memberCreate?.deny ?? []).reduce((acc, b) => acc | b, 0n);
-  assert.equal((createDenyBits & PermissionFlagsBits.CreatePublicThreads) === 0n, true);
-  assert.equal((createDenyBits & PermissionFlagsBits.CreatePrivateThreads) === 0n, true);
-  assert.equal((createDenyBits & PermissionFlagsBits.SendMessagesInThreads) === 0n, true);
+  assert.equal(res.resources.experience.id, EXPERIENCE_CHANNEL_ID);
+  assert.equal(res.resources.experience.ok, true);
   const all = await guild.channels.fetch();
-  const exp = [...all.values()].find((c) => c.name === EXPERIENCE_CHANNEL_NAME);
-  const memberOw = exp.permissionOverwrites.cache.get(MEMBER_ROLE_ID);
-  assert.ok(memberOw);
-  for (const bit of [PermissionFlagsBits.CreatePublicThreads, PermissionFlagsBits.CreatePrivateThreads, PermissionFlagsBits.SendMessagesInThreads]) {
-    assert.equal((memberOw.deny.bitfield & bit) === bit, true);
-  }
+  const expAfter = [...all.values()].find((c) => c.id === EXPERIENCE_CHANNEL_ID);
+  assert.ok(expAfter);
+  assert.equal(expAfter.id, EXPERIENCE_CHANNEL_ID);
 });
 
-test('serverSetup: retomada sem duplicacao apos falha na aplicacao de denies reutiliza canal existente', async () => {
-  const guild = makeGuild({ roles: baseRoles() });
-  const orig = guild.channels.create;
-  let failEdits = true;
-  guild.channels.create = async (opts) => {
-    const ch = await orig(opts);
-    if (opts.name === EXPERIENCE_CHANNEL_NAME) {
-      const origEdit = ch.permissionOverwrites.edit;
-      ch.permissionOverwrites.edit = async (targetId, options, editOpts) => {
-        if (failEdits) throw new Error('Missing Access');
-        return origEdit(targetId, options, editOpts);
-      };
-    }
-    return ch;
-  };
-  const res1 = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
-  assert.equal(res1.ok, false);
-  assert.ok(res1.blockers.some((b) => b.includes('experiencia_permissoes_falhou')));
-  failEdits = false;
-  const res2 = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
-  assert.equal(res2.ok, true);
+test('serverSetup: renomeia canal de experiencia para sua-experiencia preservando ID', async () => {
+  const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
+  const exp = makeExperienceChannel({ id: EXPERIENCE_CHANNEL_ID, name: 'experiencia', parentId: '100' });
+  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: expectedApprovalOverwrites() });
+  let renameCalls = 0;
+  const origEdit = exp.edit.bind(exp);
+  exp.edit = async (data) => { if (data?.name) renameCalls++; return origEdit(data); };
+  const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp, appr] });
+  const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
+  assert.equal(res.ok, true);
+  assert.equal(res.resources.experience.id, EXPERIENCE_CHANNEL_ID);
+  assert.equal(renameCalls, 1);
+  assert.equal(exp.name, EXPERIENCE_CHANNEL_NAME);
+  assert.equal(exp.id, EXPERIENCE_CHANNEL_ID);
+});
+
+test('serverSetup: renome de experiencia é idempotente quando nome já está correto', async () => {
+  const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
+  const exp = makeExperienceChannel({ id: EXPERIENCE_CHANNEL_ID, name: EXPERIENCE_CHANNEL_NAME, parentId: '100' });
+  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: expectedApprovalOverwrites() });
+  let renameCalls = 0;
+  const origEdit = exp.edit.bind(exp);
+  exp.edit = async (data) => { if (data?.name) renameCalls++; return origEdit(data); };
+  const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp, appr] });
+  const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
+  assert.equal(res.ok, true);
+  assert.equal(renameCalls, 0);
+  assert.equal(res.resources.experience.action, 'adopted');
+  assert.equal(exp.id, EXPERIENCE_CHANNEL_ID);
+  assert.equal(exp.name, EXPERIENCE_CHANNEL_NAME);
+});
+
+test('serverSetup: não cria canal de experiencia duplicado quando ID configurado existe', async () => {
+  const cat = makeChannel({ id: '100', name: SERVER_CATEGORY_NAME, type: ChannelType.GuildCategory, overwrites: expectedCatOverwrites() });
+  const exp = makeExperienceChannel({ id: EXPERIENCE_CHANNEL_ID, name: 'experiencia', parentId: '100' });
+  const appr = makeChannel({ id: '102', name: APPROVAL_CHANNEL_NAME, type: ChannelType.GuildText, parentId: '100', overwrites: expectedApprovalOverwrites() });
+  const guild = makeGuild({ roles: baseRoles(), channels: [cat, exp, appr] });
+  let createCount = 0;
+  const origCreate = guild.channels.create;
+  guild.channels.create = async (opts) => { createCount++; return origCreate(opts); };
+  const res = await ensureServerSetup({ guild, botUserId: BOT_ID, memberRoleId: MEMBER_ROLE_ID, moderatorRoleId: MOD_ID });
+  assert.equal(res.ok, true);
+  assert.equal(createCount, 0);
   const all = await guild.channels.fetch();
-  const exps = [...all.values()].filter((c) => c.name === EXPERIENCE_CHANNEL_NAME);
+  const exps = [...all.values()].filter((c) => c.type === ChannelType.GuildText && (c.name === EXPERIENCE_CHANNEL_NAME || c.name === 'experiencia'));
   assert.equal(exps.length, 1);
-  assert.equal(res2.resources.experience.action, 'adopted');
+  assert.equal(exps[0].id, EXPERIENCE_CHANNEL_ID);
 });

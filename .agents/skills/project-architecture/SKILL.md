@@ -23,7 +23,7 @@ Antes de criar arquivo, pasta, abstração, dependência ou funcionalidade. Não
 | `src/events/interactionCreate.js` | Roteador único de interações: autoriza, defer, lock E2 por mensagem/tópico quando aplicável, chama serviços e responde efêmero com segurança. |
 | `src/commands/pedido.js` | Define dados do slash command `/pedido`. |
 | `src/services/bootstrapGuild.js` | Bootstrap idempotente por guild com lock. |
-| `src/services/serverSetup.js` | Estrutura fixa `SERVIDOR/#experiencia/#aprovar` e permissões previstas. |
+| `src/services/serverSetup.js` | Estrutura fixa `SERVIDOR/#sua-experiencia/#aprovar` e permissões previstas. |
 | `src/services/topicService.js` | Normalização, identidade, snapshot/leitura, capacidade e helpers de tópico. Sem escrita de provisionamento. |
 | `src/services/topicProvisioning.js` | Planejamento/reconciliação de provisionamento de tópico (estado, precondições, P5/Cx3 no plano). |
 | `src/services/discordProvisioningAdapter.js` | Operações Discord de provisionamento. Inclui passos D12 unitários (`executeProvisioningStep`) e API legada compatível `executePhaseA/C` (não usar no fluxo D12 de aprovação). |
@@ -32,7 +32,7 @@ Antes de criar arquivo, pasta, abstração, dependência ou funcionalidade. Não
 | `src/services/panelService.js` | Painel permanente, seleção paginada, diff/aplicação de cargos de tópicos. |
 | `src/services/guildLock.js` | Lock async em memória por chave; libera em `finally`. |
 | `src/services/cooldowns.js` | Cooldown E6 por membro em memória. |
-| `src/services/fixedChannels.js` | Localização de canais fixos `#experiencia/#aprovar`. |
+| `src/services/fixedChannels.js` | Localização de canais fixos `#sua-experiencia/#aprovar`. |
 | `src/services/inventoryReport.js` | Suporte a inventário/relatórios R0/H5 (somente leitura). |
 | `deploy-commands.js` | Registro manual de comandos guild (fora do bot). |
 

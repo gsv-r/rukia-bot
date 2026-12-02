@@ -54,7 +54,7 @@ O proprietário do servidor mantém as permissões nativas do Discord. Dentro do
 
 | Ação | `membro` | `moderador` | Bot |
 |---|---:|---:|---:|
-| Ver `#experiencia` | Sim | Sim | Sim |
+| Ver `#sua-experiencia` | Sim | Sim | Sim |
 | Usar o painel de tópicos | Sim | Sim | Processa as escolhas |
 | Solicitar um tópico com `/pedido` | Sim | Sim | Recebe e registra o pedido |
 | Ver `#aprovar` | Não | Sim | Sim |
@@ -71,11 +71,11 @@ Ao ser adicionado ao servidor LAS NOCHES e também sempre que iniciar, o bot dev
 
 ```text
 📁 SERVIDOR
-├── # experiencia
+├── # sua-experiencia
 └── # aprovar
 ```
 
-- `#experiencia`: canal visível aos membros. Contém uma única mensagem permanente do bot, apresentada como Embed e acompanhada de um componente interativo. Membros podem visualizar e interagir com o painel, mas não enviar mensagens comuns.
+- `#sua-experiencia`: canal visível aos membros. Contém uma única mensagem permanente do bot, apresentada como Embed e acompanhada de um componente interativo. Membros podem visualizar e interagir com o painel, mas não enviar mensagens comuns.
 - `#aprovar`: canal privado, visível somente ao cargo `moderador` e ao bot. Recebe os pedidos de criação.
 
 O bot cria a categoria `SERVIDOR`, os dois canais e o Embed caso estejam ausentes. Ao iniciar novamente, verifica a estrutura para evitar duplicações e garantir as permissões esperadas.
@@ -156,7 +156,7 @@ O bot não criará automaticamente `#compartilhamentos` nem outros canais. Depoi
 
 Membros comuns não poderão criar canais extras nem cargos. Os cargos dos tópicos serão criados e administrados pelo bot; a moderação poderá administrar manualmente os canais.
 
-Depois de concluir a criação, o bot atualiza o painel em `#experiencia` para incluir o novo tópico. Em seguida, edita a própria mensagem do pedido para registrar `APROVADO`, identificar o moderador responsável e remover os botões.
+Depois de concluir a criação, o bot atualiza o painel em `#sua-experiencia` para incluir o novo tópico. Em seguida, edita a própria mensagem do pedido para registrar `APROVADO`, identificar o moderador responsável e remover os botões.
 
 O solicitante **não recebe o cargo automaticamente**. Depois da aprovação, o tópico aparece no painel e o solicitante precisa selecioná-lo, como qualquer outro membro.
 
@@ -185,7 +185,7 @@ O bot **não deve receber `Administrator`**. Seu cargo precisa ficar acima dos c
 
 O cargo `membro` poderá:
 
-- Visualizar `#experiencia` e interagir com o painel.
+- Visualizar `#sua-experiencia` e interagir com o painel.
 - Utilizar `/pedido`.
 - Visualizar e conversar nas categorias dos tópicos para os quais recebeu o cargo correspondente.
 - Enviar mensagens de texto em `#geral`, sem anexar arquivos ou publicar prévias de mídia.
@@ -231,7 +231,7 @@ Os canais adicionais criados pela moderação deverão permanecer dentro da cate
 
 ### 7.5 Proteção da categoria `SERVIDOR`
 
-- `#experiencia` é visível aos membros, mas somente o bot publica ou atualiza a mensagem do painel.
+- `#sua-experiencia` é visível aos membros, mas somente o bot publica ou atualiza a mensagem do painel.
 - `#aprovar` é privado para `moderador` e bot.
 - Membros comuns não podem excluir, mover ou editar a categoria `SERVIDOR` nem seus canais.
 - O bot verifica a existência da categoria e dos canais fixos e repara recursos ausentes.
@@ -239,13 +239,13 @@ Os canais adicionais criados pela moderação deverão permanecer dentro da cate
 
 Nenhuma configuração consegue impedir o proprietário ou alguém com `Administrator` de modificar o servidor. A proteção se destina a impedir alterações por membros comuns.
 
-## 8. Painel de personalização em `#experiencia`
+## 8. Painel de personalização em `#sua-experiencia`
 
-O canal `#experiencia` deverá conter **uma única mensagem permanente do bot**, apresentada como Embed. O Embed será curto, bonito e autoexplicativo, com um botão ou componente logo abaixo para abrir a seleção de tópicos.
+O canal `#sua-experiencia` deverá conter **mensagens permanentes do bot** como painel de seleção de tópicos. A mensagem principal será apresentada como Embed e exibirá diretamente os tópicos aprovados, cada um com seu próprio botão. Se houver mais de 25 tópicos, o bot usará mensagens permanentes adicionais no próprio `#sua-experiencia`; não haverá navegação que altere o painel compartilhado.
 
 Texto inicial sugerido:
 
-**Título:** `PERSONALIZE SUA EXPERIÊNCIA`
+**Título:** PERSONALIZE SUA EXPERIÊNCIA
 
 **Descrição:**
 
@@ -253,19 +253,17 @@ Texto inicial sugerido:
 > Os canais dos tópicos escolhidos aparecerão para você.
 > Você pode alterar suas escolhas quando quiser.
 
-**Botão:** `ESCOLHER TÓPICOS`
+Os botões públicos do painel são compartilhados entre todos os membros e usam estilo neutro `Secondary`. O painel público não exibe estado personalizado por membro.
 
-Ao clicar no botão, o membro receberá uma interface privada com um menu de seleção múltipla. O menu mostrará somente tópicos válidos existentes no servidor e permitirá selecionar ou desmarcar vários tópicos.
+Ao tocar em um botão:
 
-Ao confirmar as escolhas:
-
-- O bot adiciona os cargos dos tópicos selecionados.
-- O bot remove somente os cargos de tópicos que o membro possuía e desmarcou.
+- O bot consulta o estado real do membro no Discord.
+- O bot adiciona o cargo se o membro não o possui, ou remove se já possui.
+- O bot confirma a operação em uma resposta efêmera individual, informando o resultado.
+- O bot não atualiza a cor dos botões públicos com base na seleção de um membro.
 - O bot preserva os cargos-base `membro` e `moderador` e todos os outros cargos que não pertencem ao sistema de tópicos.
 
-O painel será atualizado automaticamente quando um tópico for aprovado e também quando o bot iniciar. A mensagem existente deverá ser localizada e editada, nunca duplicada. Se não existir, o bot cria uma nova mensagem.
-
-O Discord limita cada menu de seleção a 25 opções. Se houver mais de 25 tópicos, a seleção deverá ser dividida em páginas ou grupos. Essa paginação só será implementada quando necessária.
+O painel permanente será atualizado automaticamente quando um tópico for aprovado e também quando o bot iniciar. As mensagens existentes deverão ser localizadas e editadas, nunca duplicadas. Se não existirem, o bot cria as mensagens necessárias. Novos tópicos aprovados devem aparecer automaticamente por esse mecanismo.
 
 ## 9. Identificação dos tópicos sem banco de dados
 
@@ -284,19 +282,19 @@ Se a categoria ou o cargo de um tópico for excluído, o tópico deixa de aparec
 
 As solicitações pendentes, aprovadas e recusadas serão representadas pelas mensagens em `#aprovar`. O status será registrado no Embed da própria mensagem e os botões só existirão enquanto o pedido estiver pendente. Os componentes serão tratados pelo evento global `interactionCreate`, usando `custom_id` estáveis; não usar `MessageComponentCollector` como mecanismo principal, pois coletores em memória não sobrevivem à reinicialização. Quando o bot reiniciar, o Discord continuará armazenando as mensagens e seus componentes, e o bot poderá processar novos cliques normalmente. Para verificar pedidos duplicados, ele consultará o histórico do canal e examinará apenas mensagens próprias de solicitação ainda marcadas como `PENDENTE`.
 
-O painel permanente será localizado no histórico de `#experiencia` por um identificador estável no Embed ou na mensagem. O bot deverá editar essa mensagem em vez de publicar uma nova a cada inicialização.
+O painel permanente será localizado no histórico de `#sua-experiencia` por um identificador estável no Embed ou na mensagem. O bot deverá editar essa mensagem em vez de publicar uma nova a cada inicialização.
 
 ## 10. Configuração automática do ambiente
 
-A equipe não precisará criar previamente a categoria `SERVIDOR`, os canais `#experiencia` e `#aprovar` nem a mensagem inicial do painel.
+A equipe não precisará criar previamente a categoria `SERVIDOR`, os canais `#sua-experiencia` e `#aprovar` nem a mensagem inicial do painel.
 
 O processo deverá funcionar assim:
 
 1. O bot é convidado para o servidor LAS NOCHES com as permissões necessárias.
 2. Ao iniciar, identifica o servidor definido em `GUILD_ID`.
 3. Procura a categoria `SERVIDOR` e cria se estiver ausente.
-4. Procura os canais `#experiencia` e `#aprovar` dentro dessa categoria e cria somente os que estiverem faltando.
-5. Configura as permissões previstas: `#experiencia` visível aos membros, sem mensagens comuns; `#aprovar` privado para `moderador` e bot.
+4. Procura os canais `#sua-experiencia` e `#aprovar` dentro dessa categoria e cria somente os que estiverem faltando.
+5. Configura as permissões previstas: `#sua-experiencia` visível aos membros, sem mensagens comuns; `#aprovar` privado para `moderador` e bot.
 6. Localiza e atualiza o Embed permanente ou cria a mensagem caso ainda não exista.
 7. Atualiza o painel para refletir os tópicos válidos já existentes.
 8. Registra no log qualquer recurso ou permissão que não conseguiu corrigir.
@@ -474,16 +472,16 @@ Não adicionar banco de dados, ORM, dashboard web, sistema de logs em canal sepa
 ## 13. Limites do escopo
 
 - Um comando para solicitar tópicos: `/pedido`.
-- Uma categoria fixa `SERVIDOR`, com `#experiencia` e `#aprovar`.
+- Uma categoria fixa `SERVIDOR`, com `#sua-experiencia` e `#aprovar`.
 - Um cargo em lowercase por tópico, com cor padrão do Discord.
 - Uma categoria em UPPERCASE por tópico.
 - Um único canal inicial `#geral` em lowercase por tópico.
 - Canais adicionais são criados manualmente pela moderação.
-- O painel é um único Embed com um componente interativo de seleção múltipla.
+- O painel permanente em `#sua-experiencia` exibe diretamente os tópicos aprovados como botões públicos neutros; cliques confirmam em resposta efêmera individual.
 - O painel é atualizado após aprovações e durante a inicialização.
 - Cada pedido é registrado na própria mensagem de `#aprovar`; o status e a decisão continuam disponíveis após reinicializações, sem banco de dados.
 - Os botões de aprovação e recusa são tratados por `interactionCreate` e permanecem funcionais após reinicializações enquanto estiverem presentes na mensagem.
-- O solicitante não recebe o cargo automaticamente; precisa escolher o tópico no painel `#experiencia`.
+- O solicitante não recebe o cargo automaticamente; precisa escolher o tópico no painel `#sua-experiencia`.
 - Não há banco de dados nem JSON de tópicos.
 - A equipe pode personalizar os canais internos, sem alterar a correspondência entre o nome da categoria e o cargo.
 - O bot não deve apagar nem sobrescrever personalizações manuais das categorias de tópicos.
@@ -491,7 +489,7 @@ Não adicionar banco de dados, ORM, dashboard web, sistema de logs em canal sepa
 
 ## 14. Decisões fechadas sobre pedidos e cargos
 
-- O solicitante não recebe o cargo automaticamente após a aprovação. Ele deverá selecionar o tópico no painel `#experiencia`, como qualquer outro membro.
+- O solicitante não recebe o cargo automaticamente após a aprovação. Ele deverá selecionar o tópico no painel `#sua-experiencia`, como qualquer outro membro.
 - A mensagem em `#aprovar` é o registro do pedido e da decisão. O status será `PENDENTE`, `APROVADO` ou `RECUSADO`.
 - Ao aprovar ou recusar, o bot atualiza a mesma mensagem e remove os botões. Mensagens antigas permanecem como histórico.
 - Não haverá banco de dados, JSON de solicitações ou armazenamento externo. O Discord será a fonte de verdade para os pedidos e para os tópicos existentes.
@@ -502,7 +500,7 @@ A presença de código e testes automatizados não substitui a homologação man
 
 O projeto estará pronto quando:
 
-- Ao iniciar ou ser adicionado ao LAS NOCHES, o bot cria apenas os recursos fixos ausentes em `SERVIDOR`, incluindo `#experiencia`, `#aprovar` e o Embed único.
+- Ao iniciar ou ser adicionado ao LAS NOCHES, o bot cria apenas os recursos fixos ausentes em `SERVIDOR`, incluindo `#sua-experiencia`, `#aprovar` e o Embed único.
 - A rotina de configuração é idempotente e não duplica categorias, canais ou mensagens.
 - O bot não recebe `Administrator` e não altera os cargos-base `membro` e `moderador`.
 - Membros comuns conseguem usar `/pedido` e o painel, mas não conseguem visualizar `#aprovar`, aprovar pedidos, criar cargos ou administrar canais.
@@ -512,11 +510,11 @@ O projeto estará pronto quando:
 - Cada mensagem de pedido registra o tópico, o ID do solicitante e o status; após reinicializar o bot, os botões pendentes continuam sendo tratados pelo evento global `interactionCreate`.
 - Aprovar ou recusar atualiza a mesma mensagem, registra o moderador responsável e remove os botões; mensagens concluídas permanecem como histórico.
 - Se uma criação falhar parcialmente, o pedido permanece pendente e uma nova tentativa continua sem duplicar os recursos já criados.
-- O solicitante não recebe o cargo automaticamente; precisa selecionar o tópico pelo painel `#experiencia`.
+- O solicitante não recebe o cargo automaticamente; precisa selecionar o tópico pelo painel `#sua-experiencia`.
 - As categorias de tópicos ficam visíveis somente para quem possui o cargo correspondente, para `moderador` e para o proprietário/administradores nativos do Discord.
 - O canal `#geral` bloqueia anexos e prévias de mídia, permitindo mensagens de texto.
 - A moderação consegue criar, editar e excluir canais adicionais; membros comuns não conseguem.
-- O Embed em `#experiencia` é único, curto, visualmente organizado e possui um botão para abrir a seleção de tópicos.
+- O painel em `#sua-experiencia` é permanente, curto, visualmente organizado e exibe diretamente os botões de tópicos; seleções são confirmadas individualmente por resposta efêmera.
 - A lista do painel é atualizada após a aprovação de um tópico e na inicialização do bot.
 - Um membro consegue selecionar vários tópicos, receber os cargos correspondentes e remover escolhas depois.
 - A atualização das escolhas preserva `membro`, `moderador` e quaisquer outros cargos que não pertençam ao sistema de tópicos.

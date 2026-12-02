@@ -259,7 +259,7 @@ async function attemptAdminRecovery(input) {
   }
 
   const preT0 = performance.now();
-  const pre = await ensureSafePreWriteCheckpoint(message, context, record, 'Preparando recuperação administrativa controlada.');
+  const pre = await ensureSafePreWriteCheckpoint(message, context, record, 'Estou conferindo o pedido antes de continuar.');
   perf('recovery_prewrite_persist', { op: 'admin_recovery', msStep: Math.round(performance.now() - preT0), ok: pre.ok });
   if (!pre.ok) return { ok: false, status: 'BLOCKED', reason: 'recovery_prewrite_falhou', errors: pre.errors, message, record };
   let currentMessage = pre.message ?? message;
@@ -382,11 +382,11 @@ async function attemptAdminRecovery(input) {
   const saved = await persistOrBlock(currentMessage, context, nextRecord(currentRecord, {
     phase: phaseForCheckpoint(newCp),
     checkpoint: newCp,
-    lastReason: 'Recuperação administrativa: overwrite do moderador verificado e reutilizado. Prosseguindo.',
+    lastReason: 'Já conferi as permissões e estou seguindo com o pedido.',
   }), 'recovery_postwrite_falhou');
   perf('recovery_postwrite_persist', { op: 'admin_recovery', msStep: Math.round(performance.now() - postT0), ok: saved.ok, blockers: saved.ok ? undefined : saved.errors });
   if (!saved.ok) {
-    const b = await blockRequest(currentMessage, context, currentRecord, 'Confirmação pós-recuperação falhou. Intervenção administrativa necessária.');
+    const b = await blockRequest(currentMessage, context, currentRecord, 'Não consegui confirmar essa etapa. Pede ajuda pra alguém da equipe.');
     return { ok: false, status: 'AMBIGUOUS', reason: 'recovery_postwrite_falhou', errors: saved.errors, confirmed: b.ok, message: b.message ?? currentMessage, record: b.record ?? currentRecord };
   }
   perf('recovery_completed', { op: 'admin_recovery', ok: true, reused: true });
@@ -502,7 +502,7 @@ export async function processApprovalProvisioning(deps) {
           const saved = await persistOrBlock(message, context, nextRecord(rec, {
             phase: phaseForCheckpoint(newCp),
             checkpoint: newCp,
-            lastReason: 'Recursos existentes identificados para adoção segura.',
+            lastReason: 'Encontrei partes desse tópico já criadas. Estou conferindo tudo.',
           }), 'adocao_nao_confirmada');
           if (!saved.ok) return { ok: false, status: 'BLOCKED', reason: 'confirmacao_adocao_falhou', errors: saved.errors };
           message = saved.message ?? message;
@@ -513,7 +513,7 @@ export async function processApprovalProvisioning(deps) {
 
     if (next.op === 'verify_manual_p5') {
       if (!cp.categoryId || !cp.roleId) {
-        const b = await blockRequest(message, context, rec, 'IDs ausentes para verificação P5.');
+        const b = await blockRequest(message, context, rec, 'Faltam informações desse pedido. Pede ajuda pra alguém da equipe.');
         return { ok: false, status: 'BLOCKED', reason: 'ids_ausentes_p5', confirmed: b.ok };
       }
       /** @type {any} */
@@ -526,7 +526,7 @@ export async function processApprovalProvisioning(deps) {
         });
       } catch (error) {
         perf('op_execute', { iter: i, op: 'verify_manual_p5', msStep: Math.round(performance.now() - p5T0), ok: false, status: 'EXCEPTION', blockers: [String(/** @type {any} */ (error)?.code ?? /** @type {any} */ (error)?.message ?? 'unknown')] });
-        const b = await blockRequest(message, context, rec, 'Erro inesperado ao verificar P5. Intervenção administrativa necessária.');
+        const b = await blockRequest(message, context, rec, 'Deu um erro ao conferir as permissões. Pede ajuda pra alguém da equipe.');
         return { ok: false, status: 'BLOCKED', reason: 'p5_excecao_inesperada', errors: [String(/** @type {any} */ (error)?.code ?? /** @type {any} */ (error)?.message ?? 'unknown')], confirmed: b.ok };
       }
       perf('op_execute', { iter: i, op: 'verify_manual_p5', msStep: Math.round(performance.now() - p5T0), ok: !!p5.ok, status: p5.status, blockers: Array.isArray(p5?.blockers) ? p5.blockers : undefined, details: p5?.details ?? undefined });
@@ -537,17 +537,14 @@ export async function processApprovalProvisioning(deps) {
         const saved = await persistOrBlock(message, context, nextRecord(rec, {
           phase: REQUEST_PHASE.PHASE_C_IN_PROGRESS,
           checkpoint: newCp,
-          lastReason: 'P5 verificada. Prosseguindo para provisionamento do canal.',
+          lastReason: 'Permissões conferidas. Estou criando o canal.',
         }), 'p5_pos_confirmacao_falhou');
         perf('postwrite_persist', { iter: i, op: 'verify_manual_p5', msStep: Math.round(performance.now() - postP5T0), ok: saved.ok });
         if (!saved.ok) return { ok: false, status: 'BLOCKED', reason: 'confirmacao_pos_p5_falhou', errors: saved.errors };
         message = saved.message;
         continue;
       }
-      const missingP5 = Array.isArray(p5.blockers) ? p5.blockers.filter((/** @type {string} */ b) => b.includes('attach_files') || b.includes('send_voice_messages') || b.includes('view_channel')).join(', ') : '';
-      const reason = missingP5
-        ? `Permissões P5 efetivas insuficientes na categoria (${missingP5}).`
-        : 'Permissões P5 efetivas insuficientes na categoria.';
+      const reason = 'O bot não tem permissão suficiente na categoria desse tópico. Confere as permissões do bot e tenta aprovar de novo.';
       const cpWait = { ...baseCheckpoint(rec), next: REQUEST_NEXT.VERIFY_MANUAL_P5 };
       const waitP5T0 = performance.now();
       const saved = await persistOrBlock(message, context, nextRecord(rec, {
@@ -561,11 +558,11 @@ export async function processApprovalProvisioning(deps) {
 
     if (next.op === 'ensure_panel') {
       if (!channels.experience.ok || !channels.experience.channel) {
-        const b = await blockRequest(message, context, rec, 'Canal #experiencia indisponível para garantir painel.');
-        return { ok: false, status: 'BLOCKED', reason: 'experiencia_indisponivel', confirmed: b.ok };
+        const b = await blockRequest(message, context, rec, 'Não achei o canal #sua-experiencia. Tenta de novo mais tarde.');
+        return { ok: false, status: 'BLOCKED', reason: 'sua_experiencia_indisponivel', confirmed: b.ok };
       }
       const preT0 = performance.now();
-      const pre = await ensureSafePreWriteCheckpoint(message, context, rec, 'Garantindo painel de tópicos.');
+      const pre = await ensureSafePreWriteCheckpoint(message, context, rec, 'Estou atualizando o painel de tópicos.');
       perf('prewrite_persist', { iter: i, op: 'ensure_panel', msStep: Math.round(performance.now() - preT0), ok: pre.ok });
       if (!pre.ok) return { ok: false, status: 'BLOCKED', reason: 'confirmacao_pre_painel_falhou', errors: pre.errors };
       message = pre.message ?? message;
@@ -576,18 +573,25 @@ export async function processApprovalProvisioning(deps) {
       let panelRes;
       const panelT0 = performance.now();
       try {
-        panelRes = await ensurePanel({ channel: channels.experience.channel, botUserId, logger });
+        panelRes = await ensurePanel({
+          channel: channels.experience.channel,
+          guild,
+          botUserId,
+          memberRoleId: config.memberRoleId,
+          moderatorRoleId: config.moderatorRoleId,
+          logger,
+        });
       } catch (error) {
         perf('op_execute', { iter: i, op: 'ensure_panel', msStep: Math.round(performance.now() - panelT0), ok: false, status: 'EXCEPTION', blockers: [String(/** @type {any} */ (error)?.code ?? /** @type {any} */ (error)?.message ?? 'unknown')] });
-        const b = await blockRequest(message, context, rec, 'Erro inesperado ao garantir painel. Intervenção administrativa necessária.');
+        const b = await blockRequest(message, context, rec, 'Deu um erro ao atualizar o painel. Pede ajuda pra alguém da equipe.');
         return { ok: false, status: 'AMBIGUOUS', reason: 'panel_excecao_inesperada', errors: [String(/** @type {any} */ (error)?.code ?? /** @type {any} */ (error)?.message ?? 'unknown')], confirmed: b.ok };
       }
       perf('op_execute', { iter: i, op: 'ensure_panel', msStep: Math.round(performance.now() - panelT0), ok: !!panelRes?.ok, status: panelRes?.ambiguous ? 'AMBIGUOUS' : (panelRes?.ok ? 'COMPLETED' : 'FAILED'), blockers: Array.isArray(panelRes?.errors) ? panelRes.errors : undefined, details: panelRes?.messageId ? { messageId: panelRes.messageId } : undefined });
       if (!panelRes.ok) {
         const ambiguous = panelRes.ambiguous === true || panelRes.writeAttempted === true;
         const b = await blockRequest(message, context, rec, ambiguous
-          ? 'Painel pode ter sido parcialmente aplicado sem confirmação. Intervenção administrativa necessária.'
-          : 'Falha ao garantir painel de tópicos. Intervenção administrativa pode ser necessária.');
+          ? 'Não deu pra confirmar se o painel foi atualizado. Pede ajuda pra alguém da equipe antes de tentar de novo.'
+          : 'Não deu pra atualizar o painel de tópicos. Tenta de novo ou pede ajuda pra alguém da equipe.');
         return {
           ok: false,
           status: ambiguous ? 'AMBIGUOUS' : 'BLOCKED',
@@ -603,11 +607,11 @@ export async function processApprovalProvisioning(deps) {
       const saved = await persistOrBlock(message, context, nextRecord(rec, {
         phase: phaseForCheckpoint(newCp),
         checkpoint: newCp,
-        lastReason: 'Painel garantido. Finalizando aprovação.',
+        lastReason: 'Painel atualizado. Estou finalizando o pedido.',
       }), 'pos_painel_nao_confirmado');
       perf('postwrite_persist', { iter: i, op: 'ensure_panel', msStep: Math.round(performance.now() - postPanelT0), ok: saved.ok });
       if (!saved.ok) {
-        const b = await blockRequest(message, context, rec, 'Confirmação pós-escrita do painel falhou. Intervenção administrativa necessária.');
+        const b = await blockRequest(message, context, rec, 'Não consegui confirmar a atualização do painel. Pede ajuda pra alguém da equipe.');
         return { ok: false, status: 'AMBIGUOUS', reason: 'confirmacao_pos_painel_falhou', errors: saved.errors, confirmed: b.ok };
       }
       message = saved.message;
@@ -616,7 +620,7 @@ export async function processApprovalProvisioning(deps) {
 
     if (next.op === 'finalize_approval') {
       const preT0 = performance.now();
-      const pre = await ensureSafePreWriteCheckpoint(message, context, rec, 'Finalizando aprovação do tópico.');
+      const pre = await ensureSafePreWriteCheckpoint(message, context, rec, 'Estou finalizando o pedido.');
       perf('prewrite_persist', { iter: i, op: 'finalize_approval', msStep: Math.round(performance.now() - preT0), ok: pre.ok });
       if (!pre.ok) return { ok: false, status: 'BLOCKED', reason: 'confirmacao_pre_finalizacao_falhou', errors: pre.errors };
       message = pre.message ?? message;
@@ -629,12 +633,12 @@ export async function processApprovalProvisioning(deps) {
         status: REQUEST_STATUS.APPROVED,
         phase: REQUEST_PHASE.APPROVED,
         checkpoint: normalizeNextByCompleted({ ...cp }),
-        lastReason: 'Tópico provisionado com sucesso.',
+        lastReason: 'Tópico criado! Tudo certo.',
         components: [],
       }), 'aprovacao_final_nao_confirmada');
       perf('postwrite_persist', { iter: i, op: 'finalize_approval', msStep: Math.round(performance.now() - finT0), ok: saved.ok });
       if (!saved.ok) {
-        const b = await blockRequest(message, context, rec, 'Confirmação final da aprovação falhou. Intervenção administrativa necessária.');
+        const b = await blockRequest(message, context, rec, 'Não consegui confirmar a aprovação. Pede ajuda pra alguém da equipe.');
         return { ok: false, status: 'AMBIGUOUS', reason: 'confirmacao_final_falhou', errors: saved.errors, confirmed: b.ok };
       }
       perf('completed', { iter: i, op: 'finalize_approval', ok: true });
@@ -650,13 +654,13 @@ export async function processApprovalProvisioning(deps) {
     if (plan) {
       effectivePlan = resolvePlanForOp(rec, plan, next.op, snapshot, config, botUserId);
       if (planBlocksWrite(rec, effectivePlan, next.op)) {
-        const b = await blockRequest(message, context, rec, 'Planejamento de provisionamento inválido ou bloqueado.');
+        const b = await blockRequest(message, context, rec, 'Não deu pra continuar com esse pedido agora. Pede ajuda pra alguém da equipe.');
         return { ok: false, status: 'BLOCKED', reason: 'plano_invalido', details: { planState: effectivePlan?.state, planReason: effectivePlan?.reason }, confirmed: b.ok };
       }
     } else {
       // Otimização: ops com IDs confirmados não precisam de snapshot/plan completo.
       if (!(cp.roleId && cp.categoryId && ['create_general', 'put_topic_overwrite', 'put_moderator_overwrite'].includes(next.op))) {
-        const b = await blockRequest(message, context, rec, 'Planejamento indisponível para operação.');
+        const b = await blockRequest(message, context, rec, 'Não deu pra continuar com esse pedido agora. Pede ajuda pra alguém da equipe.');
         return { ok: false, status: 'BLOCKED', reason: 'plano_indisponivel', confirmed: b.ok };
       }
     }
@@ -665,13 +669,13 @@ export async function processApprovalProvisioning(deps) {
     const reconcile = await reconcileProvisioningState({ guild, botUserId, logger }, { plan: effectivePlan, moderatorRoleId: config.moderatorRoleId, checkpoint: cp });
     if (!reconcile.ok) {
       const amb = reconcile.status === 'AMBIGUOUS' || reconcile.blockers.some((/** @type {string} */ b) => b.includes('ambiguous') || b.includes('nao_encontrad') || b.includes('sem_checkpoint_confirmado') || b.includes('duplicados') || b.includes('AMBIGUOUS'));
-      const b = await blockRequest(message, context, rec, amb ? 'Estado ambíguo na reconciliação. Intervenção administrativa necessária.' : 'Reconciliação bloqueou o provisionamento.');
+      const b = await blockRequest(message, context, rec, amb ? 'Deu algo incerto e eu parei pra não bagunçar nada. Pede ajuda pra alguém da equipe.' : 'Não deu pra continuar com esse pedido agora. Pede ajuda pra alguém da equipe.');
       return { ok: false, status: amb ? 'AMBIGUOUS' : 'BLOCKED', reason: 'reconcile_falhou', blockers: reconcile.blockers, confirmed: b.ok };
     }
 
     // D12: pre-write checkpoint persist+confirm
     const preT0 = performance.now();
-    const pre = await ensureSafePreWriteCheckpoint(message, context, rec, `Preparando operação: ${next.op}.`);
+    const pre = await ensureSafePreWriteCheckpoint(message, context, rec, 'Estou preparando a próxima etapa.');
     perf('prewrite_persist', { iter: i, op: next.op, msStep: Math.round(performance.now() - preT0), ok: pre.ok });
     if (!pre.ok) return { ok: false, status: 'BLOCKED', reason: 'confirmacao_pre_escrita_falhou', errors: pre.errors };
     message = pre.message ?? message;
@@ -690,7 +694,7 @@ export async function processApprovalProvisioning(deps) {
     try {
       opRes = await executeProvisioningStep({ guild, botUserId, logger }, next.op, opInput);
     } catch (error) {
-      const b = await blockRequest(message, context, rec, 'Erro inesperado após possível escrita externa. Intervenção administrativa necessária.');
+      const b = await blockRequest(message, context, rec, 'Deu um erro e eu parei pra não bagunçar nada. Pede ajuda pra alguém da equipe.');
       return {
         ok: false,
         status: 'AMBIGUOUS',
@@ -717,13 +721,13 @@ export async function processApprovalProvisioning(deps) {
       const explicitAmb = opRes.status === 'AMBIGUOUS' || (opRes.blockers ?? []).some((/** @type {string} */ b) => b.includes('AMBIGUOUS') || b.includes('nao_encontrad') || b.includes('sem_checkpoint_confirmado') || b.includes('duplicados'));
       const amb = explicitAmb || (isCreation && postCreateConfirmFail);
       if (!amb && opRes.status === 'WAITING_MANUAL_P5') {
-        const b = await blockRequest(message, context, rec, 'Permissões P5 efetivas insuficientes na categoria.');
+        const b = await blockRequest(message, context, rec, 'O bot não tem permissão suficiente na categoria desse tópico. Confere as permissões do bot e tenta aprovar de novo.');
         return { ok: false, status: 'BLOCKED', reason: 'p5_bloqueado', errors: opRes.blockers, confirmed: b.ok };
       }
       const status = amb ? 'AMBIGUOUS' : 'BLOCKED';
       const b = await blockRequest(message, context, rec, status === 'AMBIGUOUS'
-        ? 'Estado ambíguo após operação. Intervenção administrativa necessária.'
-        : 'Operação de provisionamento bloqueada. Intervenção administrativa pode ser necessária.');
+        ? 'Deu algo incerto e eu parei pra não bagunçar nada. Pede ajuda pra alguém da equipe.'
+        : 'Não deu pra continuar com esse pedido agora. Pede ajuda pra alguém da equipe.');
       return { ok: false, status, reason: 'operacao_falhou', op: next.op, blockers: opRes.blockers, confirmed: b.ok };
     }
 
@@ -741,12 +745,12 @@ export async function processApprovalProvisioning(deps) {
     const saved = await persistOrBlock(message, context, nextRecord(rec, {
       phase: phaseForCheckpoint(newCp),
       checkpoint: newCp,
-      lastReason: `Etapa concluída: ${next.op}.`,
+      lastReason: 'Uma etapa foi concluída. Estou seguindo com o pedido.',
     }), 'confirmacao_pos_escrita_falhou');
     perf('postwrite_persist', { iter: i, op: next.op, msStep: Math.round(performance.now() - postT0), ok: saved.ok });
     if (!saved.ok) {
       // Escrita externa já pode ter ocorrido; sem confirmação não avançar.
-      const b = await blockRequest(message, context, rec, 'Confirmação pós-escrita falhou. Intervenção administrativa necessária.');
+      const b = await blockRequest(message, context, rec, 'Não consegui confirmar essa etapa. Pede ajuda pra alguém da equipe.');
       return { ok: false, status: 'AMBIGUOUS', reason: 'confirmacao_pos_escrita_falhou', op: next.op, errors: saved.errors, confirmed: b.ok };
     }
     message = saved.message ?? message;

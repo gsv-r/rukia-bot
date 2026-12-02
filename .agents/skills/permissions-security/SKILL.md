@@ -41,7 +41,7 @@ Matriz inicial (permitir `+`, negar `-`; entradas não listadas ficam como estã
 | Recurso | `@everyone` | `membro` | cargo do tópico | `moderador` | bot |
 |---|---|---|---|---|---|
 | Categoria `SERVIDOR` | `- ViewChannel` | nada | n/a | `+ ViewChannel` | `+ ViewChannel`, `ManageChannels` |
-| `#experiencia` | herda | `+ ViewChannel`, `ReadMessageHistory`; `- SendMessages`, `CreatePublicThreads`, `CreatePrivateThreads`, `SendMessagesInThreads` (E7) | n/a | `+ ViewChannel`, `ReadMessageHistory` | `+ SendMessages`, `EmbedLinks`, `ReadMessageHistory` |
+| `#sua-experiencia` | herda | `+ ViewChannel`, `ReadMessageHistory`; `- SendMessages`, `CreatePublicThreads`, `CreatePrivateThreads`, `SendMessagesInThreads` (E7) | n/a | `+ ViewChannel`, `ReadMessageHistory` | `+ SendMessages`, `EmbedLinks`, `ReadMessageHistory` |
 | `#aprovar` | `- ViewChannel` | nada (já não vê por causa de `@everyone`) | n/a | `+ ViewChannel`, `ReadMessageHistory` | `+ ViewChannel`, `SendMessages`, `EmbedLinks`, `ReadMessageHistory` |
 | Categoria de tópico | `- ViewChannel` | nada | `+ ViewChannel`, `SendMessages`, `ReadMessageHistory` | `+ ViewChannel`, `SendMessages`, `ReadMessageHistory` (e `ManageChannels` se P1 aprovar) | `+ ViewChannel`, `SendMessages`, `ReadMessageHistory`, `ManageChannels` |
 | `#geral` | herda | nada | `- AttachFiles`, `EmbedLinks`, `SendVoiceMessages` (P5) | sem restrição | herda |

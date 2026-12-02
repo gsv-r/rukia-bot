@@ -368,7 +368,7 @@ export function buildRequestMessage(record) {
   if (!record.topic || typeof record.topic !== 'string') throw new Error('Tópico inválido.');
 
   const embed = new EmbedBuilder()
-    .setTitle('PEDIDO DE TÓPICO')
+    .setTitle('Pedido de tópico')
     .setFooter({ text: REQUEST_MARKER_V2 })
     .addFields(
       { name: 'Tópico', value: record.topic, inline: true },

@@ -1,6 +1,6 @@
 ---
 name: discord-interactions
-description: Use quando for criar ou alterar slash commands, botões, menus de seleção, o handler interactionCreate, custom_id, respostas efêmeras ou o registro de comandos com deploy-commands.js.
+description: Use quando for criar ou alterar slash commands, botões, componentes interativos, o handler interactionCreate, custom_id, respostas efêmeras ou o registro de comandos com deploy-commands.js.
 ---
 
 # Interações do Discord (discord.js 14)
@@ -31,8 +31,8 @@ Qualquer código que receba uma `interaction`. Autorização e permissões em de
 | Tipo | Chave de roteamento | Tratador |
 |---|---|---|
 | Slash command | `commandName` | `pedido` |
-| Botão | prefixo de `customId` | `pedido:aprovar`, `pedido:recusar`, `painel:abrir` |
-| Menu de seleção | prefixo de `customId` | `painel:selecionar` |
+| Botão | prefixo de `customId` | `pedido:aprovar`, `pedido:recusar`, `painel:t:<roleId>` |
+| Menu de seleção | prefixo de `customId` | (nenhum no fluxo atual; responder como ação expirada) |
 
 ## Padrão de `custom_id`
 
@@ -44,7 +44,8 @@ Qualquer código que receba uma `interaction`. Autorização e permissões em de
 ## Componentes
 
 - Botão de decisão: depois de decidir, edite a mensagem com `components: []`.
-- Menu de seleção (`StringSelectMenuBuilder`): no máximo 25 opções. `setMinValues(0)` permite desmarcar tudo. Valores recebidos não são confiáveis (veja `topic-panel`).
+- Botões de tópico no painel público (`ButtonBuilder`): sempre `Secondary`, sem estado personalizado; clique usa `deferReply` efêmero e confirma resultado individual. `custom_id` e `roleId` não são confiáveis (veja `topic-panel`).
+- Menu de seleção (`StringSelectMenuBuilder`): no máximo 25 opções. Valores recebidos não são confiáveis.
 - Resposta a componente de mensagem do bot: use `deferUpdate()` seguido de `editReply()` para editar a própria mensagem, e `followUp` efêmero para falhas.
 
 ## Registro de comandos (`deploy-commands.js`)

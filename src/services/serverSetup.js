@@ -5,11 +5,19 @@ import { ChannelType, OverwriteType, PermissionFlagsBits } from 'discord.js';
  * Idempotente, injetável, sem exclusões automáticas.
  */
 
-export const SERVER_CATEGORY_NAME = 'SERVIDOR';
-export const EXPERIENCE_CHANNEL_NAME = 'experiencia';
-export const APPROVAL_CHANNEL_NAME = 'aprovar';
+import {
+  SERVER_CATEGORY_NAME as _SERVER_CATEGORY_NAME,
+  EXPERIENCE_CHANNEL_NAME as _EXPERIENCE_CHANNEL_NAME,
+  EXPERIENCE_CHANNEL_ID as _EXPERIENCE_CHANNEL_ID,
+  APPROVAL_CHANNEL_NAME as _APPROVAL_CHANNEL_NAME,
+} from './fixedChannels.js';
 
-/** @typedef {{ ok: boolean, action: 'created'|'adopted'|'unchanged'|'blocked'|'error', id: string | null, reason?: string, details?: any }} ResourceResult */
+export const SERVER_CATEGORY_NAME = _SERVER_CATEGORY_NAME;
+export const EXPERIENCE_CHANNEL_NAME = _EXPERIENCE_CHANNEL_NAME;
+export const EXPERIENCE_CHANNEL_ID = _EXPERIENCE_CHANNEL_ID;
+export const APPROVAL_CHANNEL_NAME = _APPROVAL_CHANNEL_NAME;
+
+/** @typedef {{ ok: boolean, action: 'created'|'adopted'|'updated'|'unchanged'|'blocked'|'error', id: string | null, reason?: string, details?: any }} ResourceResult */
 /** @typedef {{ ok: boolean, guildId: string | null, resources: { category: ResourceResult, experience: ResourceResult, approval: ResourceResult }, blockers: string[], warnings: string[], created: string[], adopted: string[] }} SetupResult */
 
 /** @param {any} logger @param {string} level @param {string} event @param {any} [data] */
@@ -84,21 +92,7 @@ function expectedExperienceOverwrites(guildId, botUserId, memberRoleId, moderato
   ];
 }
 
-/**
- * Overwrites para criação inicial de #experiencia sem denies de threads.
- * Criação enviando denies de bits sem permissão efetiva pode falhar com Missing Permissions (50013).
- * Os denies de threads (CreatePublicThreads/CreatePrivateThreads/SendMessagesInThreads) são aplicados
- * separadamente via permissionOverwrites.edit após a criação/conferência.
- * @param {string} guildId @param {string} botUserId @param {string} memberRoleId @param {string} moderatorRoleId
- */
-function creationExperienceOverwrites(guildId, botUserId, memberRoleId, moderatorRoleId) {
-  return [
-    { id: guildId, type: OverwriteType.Role, deny: [PermissionFlagsBits.ViewChannel] },
-    { id: memberRoleId, type: OverwriteType.Role, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory], deny: [PermissionFlagsBits.SendMessages] },
-    { id: moderatorRoleId, type: OverwriteType.Role, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory] },
-    { id: botUserId, type: OverwriteType.Member, allow: [PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.ViewChannel] },
-  ];
-}
+// (criação automática do canal de experiência foi removida; canal é adotado por ID configurado)
 
 /** @param {string} guildId @param {string} botUserId @param {string} moderatorRoleId */
 function expectedApprovalOverwrites(guildId, botUserId, moderatorRoleId) {
@@ -277,11 +271,8 @@ export async function ensureServerSetup(deps) {
   }
 
   // Channels
-  /** @param {string} name @param {any[]} expectedOverwrites @param {'experience'|'approval'} key */
+  /** @param {string} name @param {any[]} expectedOverwrites @param {'approval'} key */
   const ensureTextChannel = async (name, expectedOverwrites, key) => {
-    const creationOverwrites = name === EXPERIENCE_CHANNEL_NAME
-      ? creationExperienceOverwrites(guildId, botUserId, memberRoleId, moderatorRoleId)
-      : expectedOverwrites;
     const matches = findChannelsByIdentity(channels, name, category.id);
     /** @type {any} */
     let channel;
@@ -307,7 +298,7 @@ export async function ensureServerSetup(deps) {
           name,
           type: ChannelType.GuildText,
           parent: category.id,
-          permissionOverwrites: creationOverwrites,
+          permissionOverwrites: expectedOverwrites,
         });
         result.resources[key] = { ok: true, action: 'created', id: channel.id };
         result.created.push(`${name}:${channel.id}`);
@@ -326,7 +317,6 @@ export async function ensureServerSetup(deps) {
       }
       const check = hasExpectedOverwrites(channel, expectedOverwrites);
       if (!check.ok) {
-        // Criação inicial de #experiencia não envia denies de threads; divergências são corrigidas via edit posterior.
         await applyExpectedOverwrites(channel, expectedOverwrites);
         const recheck = hasExpectedOverwrites(channel, expectedOverwrites);
         if (!recheck.ok) {
@@ -342,7 +332,96 @@ export async function ensureServerSetup(deps) {
     }
   };
 
-  await ensureTextChannel(EXPERIENCE_CHANNEL_NAME, expectedExperienceOverwrites(guildId, botUserId, memberRoleId, moderatorRoleId), 'experience');
+  /**
+   * Canal de experiência: adota pelo ID configurado, renomeia para o nome esperado.
+   * Não cria canal novo se o ID não existir. Idempotente.
+   */
+  const ensureExperienceChannel = async () => {
+    const expectedName = EXPERIENCE_CHANNEL_NAME;
+    const configuredId = EXPERIENCE_CHANNEL_ID;
+    const expectedOverwrites = expectedExperienceOverwrites(guildId, botUserId, memberRoleId, moderatorRoleId);
+
+    /** @type {any} */
+    let channel = channels.find((c) => c?.id === configuredId) ?? null;
+    if (!channel) {
+      // tenta fetch direto por ID (pode não estar na lista por cache/visibilidade parcial)
+      try {
+        channel = await guild.channels.fetch(configuredId);
+      } catch {
+        channel = null;
+      }
+    }
+
+    if (!channel || !isGuildText(channel)) {
+      const reason = 'experience_id_nao_encontrado';
+      result.resources.experience = {
+        ok: false,
+        action: 'blocked',
+        id: null,
+        reason,
+        details: { configuredId, adminInterventionRequired: true },
+      };
+      result.blockers.push(`${reason}:${configuredId}`);
+      return;
+    }
+
+    // Bloqueia duplicidade por nome no escopo da categoria, excluindo o próprio ID configurado.
+    const nameConflicts = findChannelsByIdentity(channels, expectedName, category.id).filter((c) => c.id !== channel.id);
+    if (nameConflicts.length > 0) {
+      const ids = [channel.id, ...candidateIds(nameConflicts)];
+      const reason = `${expectedName}_duplicado`;
+      result.resources.experience = {
+        ok: false,
+        action: 'blocked',
+        id: channel.id,
+        reason,
+        details: { candidateIds: ids, adminInterventionRequired: true },
+      };
+      result.blockers.push(`${reason}:${ids.join(',')}:intervencao_administrativa`);
+      return;
+    }
+
+    result.resources.experience = { ok: true, action: 'adopted', id: channel.id };
+    result.adopted.push(`${expectedName}:${channel.id}`);
+
+    try {
+      if (channel.parentId !== category.id) {
+        result.resources.experience = { ok: false, action: 'blocked', id: channel.id, reason: 'canal_fora_da_categoria_servidor' };
+        result.blockers.push(`${expectedName}_fora_da_categoria`);
+        return;
+      }
+
+      if (channel.name !== expectedName) {
+        try {
+          const renamed = await channel.edit({ name: expectedName }, 'Rukia: rename canal de experiência');
+          if (renamed?.id) channel = renamed;
+          result.resources.experience.action = 'updated';
+        } catch (error) {
+          const reason = `${expectedName}_rename_falhou:${/** @type {any} */ (error)?.code ?? 'unknown'}`;
+          result.resources.experience = { ...result.resources.experience, ok: false, reason };
+          result.blockers.push(reason);
+          return;
+        }
+      }
+
+      const check = hasExpectedOverwrites(channel, expectedOverwrites);
+      if (!check.ok) {
+        await applyExpectedOverwrites(channel, expectedOverwrites);
+        const recheck = hasExpectedOverwrites(channel, expectedOverwrites);
+        if (!recheck.ok) {
+          const reason = `${expectedName}_permissoes_divergentes:${recheck.missing}`;
+          result.resources.experience = { ...result.resources.experience, ok: false, reason };
+          result.blockers.push(reason);
+        }
+      }
+    } catch (error) {
+      const reason = `${expectedName}_permissoes_falhou:${/** @type {any} */ (error)?.code ?? /** @type {any} */ (error)?.message ?? 'unknown'}`;
+      result.resources.experience = { ...result.resources.experience, ok: false, reason };
+      result.blockers.push(reason);
+    }
+  };
+
+  await ensureExperienceChannel();
   await ensureTextChannel(APPROVAL_CHANNEL_NAME, expectedApprovalOverwrites(guildId, botUserId, moderatorRoleId), 'approval');
 
   // Post-verification: re-fetch and confirm
@@ -358,13 +437,13 @@ export async function ensureServerSetup(deps) {
       }
     }
     if (!exp || !isGuildText(exp) || exp.parentId !== result.resources.category.id) {
-      if (!result.resources.experience.details?.adminInterventionRequired) {
-        result.resources.experience = { ...result.resources.experience, ok: false, reason: 'experiencia_nao_verificada' };
-        result.blockers.push('experiencia_nao_verificada');
+      if (result.resources.experience.ok) {
+        result.resources.experience = { ...result.resources.experience, ok: false, reason: `${EXPERIENCE_CHANNEL_NAME}_nao_verificada` };
+        result.blockers.push(`${EXPERIENCE_CHANNEL_NAME}_nao_verificada`);
       }
     }
     if (!appr || !isGuildText(appr) || appr.parentId !== result.resources.category.id) {
-      if (!result.resources.approval.details?.adminInterventionRequired) {
+      if (result.resources.approval.ok) {
         result.resources.approval = { ...result.resources.approval, ok: false, reason: 'aprovar_nao_verificada' };
         result.blockers.push('aprovar_nao_verificada');
       }

@@ -1,6 +1,6 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events, MessageFlags } from 'discord.js';
 import { normalizeTopicName, fetchGuildSnapshot, checkTopicCapacity, findValidTopics } from '../services/topicService.js';
-import { buildPanelOpenResponse, handlePanelSelect, PANEL_CUSTOM_IDS } from '../services/panelService.js';
+import { handlePanelToggle, buildPrivatePanelResponse, PANEL_CUSTOM_IDS } from '../services/panelService.js';
 import {
   REQUEST_STATUS,
   REQUEST_PHASE,
@@ -107,27 +107,27 @@ async function handlePedido(interaction, config) {
   await safeDeferReplyEphemeral(interaction);
 
   if (!memberHasAnyRole(interaction, config.memberRoleId, config.moderatorRoleId)) {
-    await editOrReplyEphemeral(interaction, 'Você não tem permissão para usar este comando.');
+    await editOrReplyEphemeral(interaction, 'Você não pode usar esse comando.');
     return;
   }
 
   const cooldown = checkRequestCooldown(interaction.user.id);
   if (!cooldown.ok) {
     const seconds = Math.max(1, Math.ceil(cooldown.remainingMs / 1000));
-    await editOrReplyEphemeral(interaction, `Aguarde ${seconds}s antes de enviar outro pedido.`);
+    await editOrReplyEphemeral(interaction, `Espera ${seconds}s antes de pedir outro tópico.`);
     return;
   }
 
   const rawName = interaction.options.getString('tópico', true);
   const normalized = normalizeTopicName(rawName);
   if (!normalized.ok) {
-    await editOrReplyEphemeral(interaction, 'O nome informado não é válido para um tópico. Verifique e tente novamente.');
+    await editOrReplyEphemeral(interaction, 'Esse nome não dá pra usar. Tenta outro nome.');
     return;
   }
 
   const guild = interaction.guild;
   if (!guild) {
-    await editOrReplyEphemeral(interaction, 'Não foi possível processar seu pedido agora.');
+    await editOrReplyEphemeral(interaction, 'Não deu pra enviar seu pedido agora. Tenta de novo daqui a pouco.');
     return;
   }
 
@@ -137,20 +137,20 @@ async function handlePedido(interaction, config) {
       moderatorRoleId: config.moderatorRoleId
     });
   if (existingTopics.topics.some((t) => t.name === normalized.name)) {
-    await editOrReplyEphemeral(interaction, 'Esse tópico já existe. Você pode escolhê-lo no painel de #experiencia.');
+    await editOrReplyEphemeral(interaction, 'Esse tópico já existe. Você pode escolher ele em #sua-experiencia.');
     return;
   }
 
   const capacity = checkTopicCapacity(snapshot);
   if (!capacity.ok) {
-    await editOrReplyEphemeral(interaction, 'Não foi possível criar o pedido porque o servidor não tem capacidade disponível no momento.');
+    await editOrReplyEphemeral(interaction, 'Agora não dá pra criar esse pedido. Tenta de novo mais tarde.');
     return;
   }
 
   await withKeyLock(`topic:${config.guildId}:${normalized.name}`, async () => {
     const approvalLookup = await getFixedChannel(guild, APPROVAL_CHANNEL_NAME);
     if (!approvalLookup.ok || !approvalLookup.channel) {
-      await editOrReplyEphemeral(interaction, 'Não foi possível localizar o canal de aprovação. Tente novamente mais tarde.');
+      await editOrReplyEphemeral(interaction, 'Não achei o canal de aprovação. Tenta de novo mais tarde.');
       return;
     }
     const approvalChannel = approvalLookup.channel;
@@ -158,11 +158,11 @@ async function handlePedido(interaction, config) {
 
     const duplicate = await findPendingRequestByTopic(approvalChannel, normalized.name, context);
     if (!duplicate.ok) {
-      await editOrReplyEphemeral(interaction, 'Não foi possível verificar pedidos pendentes agora. Tente novamente mais tarde.');
+      await editOrReplyEphemeral(interaction, 'Não deu pra conferir os pedidos pendentes agora. Tenta de novo mais tarde.');
       return;
     }
     if (duplicate.found) {
-      await editOrReplyEphemeral(interaction, 'Já existe um pedido pendente para esse tópico.');
+      await editOrReplyEphemeral(interaction, 'Já tem um pedido desse tópico esperando aprovação.');
       return;
     }
 
@@ -173,12 +173,12 @@ async function handlePedido(interaction, config) {
       moderatorRoleId: config.moderatorRoleId
     });
     if (existing2.topics.some((t) => t.name === normalized.name)) {
-      await editOrReplyEphemeral(interaction, 'Esse tópico já existe. Você pode escolhê-lo no painel de #experiencia.');
+      await editOrReplyEphemeral(interaction, 'Esse tópico já existe. Você pode escolher ele em #sua-experiencia.');
       return;
     }
     const capacity2 = checkTopicCapacity(snapshot2);
     if (!capacity2.ok) {
-      await editOrReplyEphemeral(interaction, 'Não foi possível criar o pedido porque o servidor não tem capacidade disponível no momento.');
+      await editOrReplyEphemeral(interaction, 'Agora não dá pra criar esse pedido. Tenta de novo mais tarde.');
       return;
     }
 
@@ -205,81 +205,55 @@ async function handlePedido(interaction, config) {
     );
 
     if (!created.ok) {
-      await editOrReplyEphemeral(interaction, 'Não foi possível registrar seu pedido agora. Tente novamente mais tarde.');
+      await editOrReplyEphemeral(interaction, 'Não deu pra enviar seu pedido agora. Tenta de novo mais tarde.');
       return;
     }
 
     markRequestCooldown(interaction.user.id);
-    await editOrReplyEphemeral(interaction, 'Seu pedido foi enviado para aprovação.');
+    await editOrReplyEphemeral(interaction, 'Pedido enviado! Agora é só esperar um moderador.');
   });
 }
 
-/** painel:abrir */
-/** @param {any} interaction @param {any} config */
-async function handlePanelOpen(interaction, config) {
-  await safeDeferReplyEphemeral(interaction);
+/** painel:t:<roleId> ou painel:alternar:<page>:<roleId> */
+ /** @param {any} interaction @param {any} config @param {string} roleId @param {number} page */
+async function handlePanelToggleInteraction(interaction, config, roleId, page = 0) {
+  const isEphemeralMessage = interaction.message?.flags?.has?.(MessageFlags.Ephemeral) === true;
+  if (isEphemeralMessage) {
+    await safeDeferUpdate(interaction);
+  } else {
+    await safeDeferReplyEphemeral(interaction);
+  }
   const guild = interaction.guild;
-  if (!guild) { await editOrReplyEphemeral(interaction, 'Não foi possível abrir o painel agora.'); return; }
-
-  const snapshot = await fetchGuildSnapshot(guild);
-  const response = buildPanelOpenResponse({
-    snapshot,
-    member: interaction.member,
-    memberRoleId: config.memberRoleId,
-    moderatorRoleId: config.moderatorRoleId,
-    page: 0,
-  });
-
-  if (!response.ok) {
-    await editOrReplyEphemeral(interaction, response.content ?? 'Você não tem permissão para usar este painel.');
+  if (!guild) {
+    const msg = 'Não deu pra mudar sua seleção agora. Tenta de novo.';
+    if (isEphemeralMessage) await interaction.editReply({ content: msg, components: [], allowedMentions: SAFE_ALLOWED_MENTIONS });
+    else await editOrReplyEphemeral(interaction, msg);
     return;
   }
-  if (response.status === 'empty') {
-    await editOrReplyEphemeral(interaction, response.content ?? 'Ainda não há tópicos disponíveis.');
+  const userId = interaction.user?.id;
+  if (!userId) {
+    const msg = 'Não deu pra mudar sua seleção agora. Tenta de novo.';
+    if (isEphemeralMessage) await interaction.editReply({ content: msg, components: [], allowedMentions: SAFE_ALLOWED_MENTIONS });
+    else await editOrReplyEphemeral(interaction, msg);
     return;
   }
 
-  await interaction.editReply({ content: response.content, components: response.components, allowedMentions: SAFE_ALLOWED_MENTIONS });
-}
-
-/** painel:pagina:N */
-/** @param {any} interaction @param {any} config @param {number} page */
-async function handlePanelPage(interaction, config, page) {
-  await safeDeferUpdate(interaction);
-  const guild = interaction.guild;
-  if (!guild) { await interaction.followUp({ content: 'Não foi possível atualizar o painel.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS }); return; }
-  const snapshot = await fetchGuildSnapshot(guild);
-  const response = buildPanelOpenResponse({
-    snapshot,
-    member: interaction.member,
+  const response = await handlePanelToggle({
+    guild,
+    userId,
+    roleId,
     memberRoleId: config.memberRoleId,
     moderatorRoleId: config.moderatorRoleId,
     page,
   });
-  if (!response.ok || response.status !== 'ok') {
-    await interaction.followUp({ content: response.content ?? 'Não foi possível atualizar o painel.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
-    return;
-  }
-  await interaction.editReply({ content: response.content, components: response.components, allowedMentions: SAFE_ALLOWED_MENTIONS });
-}
 
-/** painel:selecionar */
-/** @param {any} interaction @param {any} config @param {number} [page] */
-async function handlePanelSelectInteraction(interaction, config, page = 0) {
-  await safeDeferUpdate(interaction);
-  const guild = interaction.guild;
-  if (!guild) { await interaction.followUp({ content: 'Não foi possível aplicar sua seleção.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS }); return; }
-  const snapshot = await fetchGuildSnapshot(guild);
-  const selectedRoleIds = Array.isArray(interaction.values) ? interaction.values.filter((/** @type {any} */ v) => typeof v === 'string') : [];
-  const response = await handlePanelSelect({
-    snapshot,
-    member: interaction.member,
-    selectedRoleIds,
-    memberRoleId: config.memberRoleId,
-    moderatorRoleId: config.moderatorRoleId,
-    page,
-  });
-  await interaction.followUp({ content: response.content ?? 'Seleção processada.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
+  const content = response.content ?? 'Não deu pra mudar sua seleção agora. Tenta de novo.';
+  if (isEphemeralMessage) {
+    await interaction.editReply({ content, components: response.components ?? [], allowedMentions: SAFE_ALLOWED_MENTIONS });
+  } else {
+    // Resposta efêmera com painel privado completo
+    await interaction.editReply({ content, components: response.components ?? [], allowedMentions: SAFE_ALLOWED_MENTIONS });
+  }
 }
 
 /** @param {any} interaction @param {any} config */
@@ -297,13 +271,13 @@ async function handlePedidoRecusar(interaction, config) {
   await safeDeferUpdate(interaction);
 
   if (!isModerator(interaction, config.moderatorRoleId)) {
-    await interaction.followUp({ content: 'Você não tem permissão para realizar esta ação.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
+    await interaction.followUp({ content: 'Só os moderadores podem fazer isso.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
     return;
   }
 
   const approval = await getApprovalContext(interaction, config);
   if (!approval.ok) {
-    await interaction.followUp({ content: 'Não foi possível processar a solicitação agora.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
+    await interaction.followUp({ content: 'Não deu pra fazer isso agora. Tenta de novo.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
     return;
   }
 
@@ -312,21 +286,21 @@ async function handlePedidoRecusar(interaction, config) {
     try {
       message = await interaction.message.fetch();
     } catch {
-      await interaction.followUp({ content: 'Não foi possível ler o pedido. Tente novamente.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
+      await interaction.followUp({ content: 'Não deu pra ler o pedido. Tenta de novo.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
       return;
     }
 
     const parsed = parseRequestMessage(message, /** @type {any} */ (/** @type {any} */ (approval.context)));
     if (!parsed.ok || !parsed.record) {
-      await interaction.followUp({ content: 'Este pedido não pode ser processado automaticamente.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
+      await interaction.followUp({ content: 'Não dá pra cuidar desse pedido agora. Pede ajuda pra alguém da equipe.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
       return;
     }
     if (parsed.record.status !== REQUEST_STATUS.PENDING) {
-      await interaction.followUp({ content: 'Este pedido já foi processado.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
+      await interaction.followUp({ content: 'Esse pedido já foi resolvido.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
       return;
     }
     if (parsed.record.legacy) {
-      await interaction.followUp({ content: 'Este pedido usa formato legado sem checkpoint verificável. É necessária intervenção administrativa.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
+      await interaction.followUp({ content: 'Esse pedido é antigo e não dá pra continuar sozinho. Pede ajuda pra alguém da equipe.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
       return;
     }
 
@@ -334,12 +308,12 @@ async function handlePedidoRecusar(interaction, config) {
       status: REQUEST_STATUS.REJECTED,
       phase: REQUEST_PHASE.REJECTED,
       moderatorId: interaction.user.id,
-      lastReason: 'Recusado pela moderação.',
+      lastReason: 'Recusado por um moderador.',
       components: [],
     }, /** @type {any} */ (approval.context));
 
     if (!updated.ok) {
-      await interaction.followUp({ content: 'Não foi possível atualizar o pedido. Tente novamente.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
+      await interaction.followUp({ content: 'Não deu pra atualizar o pedido. Tenta de novo.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
       return;
     }
   });
@@ -351,13 +325,13 @@ async function handlePedidoAprovar(interaction, config) {
   await safeDeferUpdate(interaction);
 
   if (!isModerator(interaction, config.moderatorRoleId)) {
-    await interaction.followUp({ content: 'Você não tem permissão para realizar esta ação.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
+    await interaction.followUp({ content: 'Só os moderadores podem fazer isso.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
     return;
   }
 
   const approval = await getApprovalContext(interaction, config);
   if (!approval.ok) {
-    await interaction.followUp({ content: 'Não foi possível processar a solicitação agora.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
+    await interaction.followUp({ content: 'Não deu pra fazer isso agora. Tenta de novo.', flags: EPHEMERAL_FLAGS, allowedMentions: SAFE_ALLOWED_MENTIONS });
     return;
   }
 
@@ -377,31 +351,31 @@ async function handlePedidoAprovar(interaction, config) {
       try {
         message = await interaction.message.fetch();
       } catch {
-        await followUpSafe('Não foi possível ler o pedido. Tente novamente.');
+        await followUpSafe('Não deu pra ler o pedido. Tenta de novo.');
         return;
       }
 
       const parsed = parseRequestMessage(message, /** @type {any} */ (approval.context));
       if (!parsed.ok || !parsed.record) {
-        await followUpSafe('Este pedido não pode ser processado automaticamente.');
+        await followUpSafe('Não dá pra cuidar desse pedido agora. Pede ajuda pra alguém da equipe.');
         return;
       }
       if (parsed.record.status !== REQUEST_STATUS.PENDING) {
-        await followUpSafe('Este pedido já foi processado.');
+        await followUpSafe('Esse pedido já foi resolvido.');
         return;
       }
       if (parsed.record.legacy) {
-        await followUpSafe('Este pedido usa formato legado sem checkpoint verificável. É necessária intervenção administrativa.');
+        await followUpSafe('Esse pedido é antigo e não dá pra continuar sozinho. Pede ajuda pra alguém da equipe.');
         return;
       }
 
       const duplicate = await findPendingRequestByTopic(approval.approvalChannel, parsed.record.topic, /** @type {any} */ (approval.context));
       if (!duplicate.ok) {
-        await followUpSafe('Não foi possível verificar pedidos duplicados agora. Tente novamente.');
+        await followUpSafe('Não deu pra conferir outros pedidos agora. Tenta de novo.');
         return;
       }
       if (duplicate.found && duplicate.message?.id !== message.id) {
-        await followUpSafe('Existe outro pedido pendente para o mesmo tópico. Resolva a duplicidade antes de aprovar.');
+        await followUpSafe('Já tem outro pedido pendente desse tópico. Resolve isso antes de aprovar.');
         return;
       }
 
@@ -414,25 +388,25 @@ async function handlePedidoAprovar(interaction, config) {
       });
 
       if (result.ok && result.status === 'COMPLETED') {
-        await followUpSafe('Pedido aprovado e provisionamento concluído com sucesso.');
+        await followUpSafe('Pronto! O tópico foi criado.');
         return;
       }
       if (result.status === 'WAITING_MANUAL_P5') {
-        await followUpSafe('Provisionamento bloqueado por permissões P5 efetivas insuficientes na categoria. Verifique as permissões do cargo do bot e tente novamente.');
+        await followUpSafe('Não deu pra criar o tópico porque o bot não tem permissão suficiente. Confere as permissões do bot e tenta de novo.');
         return;
       }
       if (result.status === 'AMBIGUOUS') {
-        await followUpSafe('Estado ambíguo detectado. Nenhuma escrita adicional foi executada. É necessária intervenção administrativa.');
+        await followUpSafe('Deu algo incerto e eu parei pra não bagunçar nada. Pede ajuda pra alguém da equipe.');
         return;
       }
       if (result.ok && result.status === 'NOOP') {
-        await followUpSafe('Este pedido já foi processado.');
+        await followUpSafe('Esse pedido já foi resolvido.');
         return;
       }
-      await followUpSafe('O provisionamento foi bloqueado com segurança. O pedido permanece pendente para intervenção ou nova tentativa, conforme o estado confirmado.');
+      await followUpSafe('Não deu pra terminar agora. O pedido continua pendente. Você pode tentar de novo ou pedir ajuda pra alguém da equipe.');
     } catch (error) {
       try { console.error('[interaction] pedido:aprovar erro inesperado', { code: /** @type {any} */ (error)?.code, message: /** @type {any} */ (error)?.message }); } catch { /* ignore */ }
-      await followUpSafe('Ocorreu um erro inesperado ao processar a aprovação. Verifique o estado do pedido antes de tentar novamente.');
+      await followUpSafe('Deu um erro ao aprovar. Dá uma olhada no pedido antes de tentar de novo.');
     }
   });
 }
@@ -453,40 +427,62 @@ export function registerInteractionCreate(client, config, logger = console) {
           await handlePedido(interaction, config);
           return;
         }
-        await replyEphemeral(interaction, 'Comando não reconhecido.');
+        await replyEphemeral(interaction, 'Não conheço esse comando.');
         return;
       }
 
       if (interaction.isButton()) {
         const id = interaction.customId ?? '';
-        if (id === PANEL_CUSTOM_IDS.OPEN) { await handlePanelOpen(interaction, config); return; }
+        if (id.startsWith(PANEL_CUSTOM_IDS.TOGGLE_PREFIX)) {
+          const roleId = id.slice(PANEL_CUSTOM_IDS.TOGGLE_PREFIX.length);
+          await handlePanelToggleInteraction(interaction, config, roleId, 0);
+          return;
+        }
+        if (id.startsWith(PANEL_CUSTOM_IDS.LEGACY_TOGGLE_PREFIX)) {
+          const rest = id.slice(PANEL_CUSTOM_IDS.LEGACY_TOGGLE_PREFIX.length);
+          const sep = rest.indexOf(':');
+          const page = sep >= 0 ? Number.parseInt(rest.slice(0, sep), 10) : 0;
+          const roleId = sep >= 0 ? rest.slice(sep + 1) : rest;
+          await handlePanelToggleInteraction(interaction, config, roleId, Number.isFinite(page) ? page : 0);
+          return;
+        }
         if (id.startsWith(PANEL_CUSTOM_IDS.PAGE_PREFIX)) {
-          const page = Number.parseInt(id.slice(PANEL_CUSTOM_IDS.PAGE_PREFIX.length), 10);
-          await handlePanelPage(interaction, config, Number.isFinite(page) ? page : 0);
+          const isEphemeralMessage = interaction.message?.flags?.has?.(MessageFlags.Ephemeral) === true;
+          if (isEphemeralMessage) {
+            const page = Number.parseInt(id.slice(PANEL_CUSTOM_IDS.PAGE_PREFIX.length), 10);
+            await safeDeferUpdate(interaction);
+            const response = await buildPrivatePanelResponse({
+              guild: interaction.guild,
+              userId: interaction.user?.id,
+              memberRoleId: config.memberRoleId,
+              moderatorRoleId: config.moderatorRoleId,
+              page: Number.isFinite(page) ? page : 0,
+            });
+            await interaction.editReply({ content: response.content ?? 'Não deu pra abrir o painel agora. Tenta de novo.', components: response.components ?? [], allowedMentions: SAFE_ALLOWED_MENTIONS });
+            return;
+          }
+          await replyEphemeral(interaction, 'Usa os botões do painel em #sua-experiencia pra escolher seus tópicos.');
+          return;
+        }
+        if (id === PANEL_CUSTOM_IDS.OPEN) {
+          await replyEphemeral(interaction, 'Usa os botões do painel em #sua-experiencia pra escolher seus tópicos.');
           return;
         }
         if (id === 'pedido:aprovar') { await handlePedidoAprovar(interaction, config); return; }
         if (id === 'pedido:recusar') { await handlePedidoRecusar(interaction, config); return; }
-        await replyEphemeral(interaction, 'Esta ação expirou ou não é reconhecida.');
+        await replyEphemeral(interaction, 'Esse botão não funciona mais. Tenta de novo.');
         return;
       }
 
       if (interaction.isStringSelectMenu()) {
-        const id = interaction.customId ?? '';
-        if (id === PANEL_CUSTOM_IDS.SELECT || id.startsWith(`${PANEL_CUSTOM_IDS.SELECT}:`)) {
-          const rawPage = id === PANEL_CUSTOM_IDS.SELECT ? '0' : id.slice(`${PANEL_CUSTOM_IDS.SELECT}:`.length);
-          const page = Number.parseInt(rawPage, 10);
-          await handlePanelSelectInteraction(interaction, config, Number.isFinite(page) ? page : 0);
-          return;
-        }
-        await replyEphemeral(interaction, 'Esta ação expirou ou não é reconhecida.');
+        await replyEphemeral(interaction, 'Esse menu não funciona mais. Tenta de novo.');
         return;
       }
     } catch (error) {
       const msg = safeErrorMessage(error);
       logger.error?.('[interactionCreate] erro', msg);
       try {
-        await replyEphemeral(interaction, 'Ocorreu um erro ao processar sua solicitação. Tente novamente mais tarde.');
+        await replyEphemeral(interaction, 'Deu algo errado por aqui. Tenta de novo daqui a pouco.');
       } catch {
         // ignore
       }

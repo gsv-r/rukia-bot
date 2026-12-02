@@ -1,19 +1,19 @@
 # Rukia (bot)
 
-Bot de Discord **Rukia** do servidor **LAS NOCHES**. Membros pedem tópicos com `/pedido`, a moderação aprova ou recusa em `#aprovar`, o bot cria cargo/categoria/`#geral`, e cada membro escolhe tópicos no painel de `#experiencia`.
+Bot de Discord **Rukia** do servidor **LAS NOCHES**. Membros pedem tópicos com `/pedido`, a moderação aprova ou recusa em `#aprovar`, o bot cria cargo/categoria/`#geral`, e cada membro escolhe tópicos no painel de `#sua-experiencia`.
 
 O Discord é a fonte de verdade. Não há banco de dados.
 
 ## Estado atual
 
 Implementação do fluxo principal em código e testes automatizados, incluindo:
-- bootstrap idempotente da estrutura fixa `SERVIDOR/#experiencia/#aprovar`;
+- bootstrap idempotente da estrutura fixa `SERVIDOR/#sua-experiencia/#aprovar`;
 - `/pedido` com normalização, E1 (capacidade), E2 (lock por tópico), E6 (cooldown por membro) e checagem de duplicata pendente;
 - registro de pedido E5 v2 no `#aprovar` (compatível com leitura de v1 legado, sem retomada automática de v1 sem checkpoint verificável);
 - aprovação/recusa com autorização por ID de cargo, `deferUpdate`, lock por mensagem e confirmação por releitura;
 - provisionamento de tópico com orquestração D12/E5 v2 (operações unitárias, checkpoint confirmado antes/depois de escrita, retomada segura, bloqueio AMBIGUOUS quando aplicável);
 - P5 verificada por permissões efetivas do cargo do bot na categoria (sem concessão manual por tópico), Cx3 preservando bits não administrados e bloqueando conflito em bits administrados;
-- painel permanente em `#experiencia` com seleção múltipla paginada, preservando cargos não relacionados.
+- painel permanente em `#sua-experiencia` com seleção múltipla paginada, preservando cargos não relacionados.
 
 **Homologação Discord real (H1-H4 e critérios manuais da seção 15) ainda pendente.** Não declarar projeto concluído sem evidência.
 
@@ -66,7 +66,7 @@ bun run start     # inicia o bot (uma única instância)
 
 ## Fluxo atual (resumo)
 
-1. **Setup/bootstrap**: garante `SERVIDOR`, `#experiencia`, `#aprovar`, permissões e painel.
+1. **Setup/bootstrap**: garante `SERVIDOR`, `#sua-experiencia`, `#aprovar`, permissões e painel.
 2. **`/pedido tópico:<tópico>`**: autoriza membro/moderador, aplica cooldown E6, normaliza/valida nome, verifica tópico existente e capacidade E1, usa lock E2, verifica duplicata pendente em `#aprovar`, publica pedido E5 v2.
 3. **Aprovar/Recusar**: apenas moderador; `deferUpdate`; lock por mensagem; releitura REST da mensagem; recusa atualiza para `RECUSADO`; aprovação executa orquestrador D12.
 4. **D12/E5 v2**: cada escrita externa tem pré-confirmação e confirmação pós-escrita por releitura quando aplicável; falha ambígua bloqueia como `AMBIGUOUS`; retomada deriva de `phase/next/completed/IDs`; sem duplicação cega.

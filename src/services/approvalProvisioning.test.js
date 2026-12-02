@@ -214,7 +214,7 @@ function makeGuild({ withCreate = true, roleCreateImpl, categoryCreateImpl, gene
 
 function attachFixedChannels(guild, { approvalMessages = [], experienceMessages = [] } = {}) {
   const category = makeChannel({ id: '200000000000000001', type: ChannelType.GuildCategory, name: 'SERVIDOR', parentId: null, guild });
-  const experience = makeChannel({ id: EXPERIENCE_ID, type: ChannelType.GuildText, name: 'experiencia', parentId: category.id, guild });
+  const experience = makeChannel({ id: EXPERIENCE_ID, type: ChannelType.GuildText, name: 'sua-experiencia', parentId: category.id, guild });
   experience.messages = { fetch: async () => ({ values: () => experienceMessages[Symbol.iterator]() }) };
   experience.send = async (payload) => {
     const msg = {
@@ -469,12 +469,14 @@ test('approvalProvisioning: falha de confirmação pós-escrita em criação blo
       return ch;
     };
 
+    const stepMap = { create_role: 'role_created', create_category: 'category_created', create_general: 'general_created' };
     const origEdit = msg.edit.bind(msg);
     msg.edit = async (p) => {
       const res = await origEdit(p);
       const lastReasonField = msg.embeds[0]?.data?.fields?.find((f) => f.name === 'Último motivo');
       const lr = lastReasonField?.value ?? '';
-      if (lr.includes(`Etapa concluída: ${interruptAfter}`)) {
+      const cpField = msg.embeds[0]?.data?.fields?.find((f) => f.name === 'Checkpoint')?.value ?? '';
+      if (lr.includes('Uma etapa foi concluída') && cpField.includes(`"${stepMap[interruptAfter]}"`)) {
         msg.__failNextReread = true;
       }
       return res;
@@ -512,11 +514,23 @@ test('approvalProvisioning: interrupção antes de cada escrita retoma sem repet
       return ch;
     };
     let msg = makeRequestMessageObj({ record: baseRecord({ topic }), channel: approval });
+    const expectedCompleted = {
+      create_role: [],
+      create_category: ['role_created'],
+      create_general: ['role_created','category_created','p5_verified'],
+      put_topic_overwrite: ['role_created','category_created','p5_verified','general_created'],
+      put_moderator_overwrite: ['role_created','category_created','p5_verified','general_created','topic_overwrite_applied'],
+    };
     const origEdit = msg.edit.bind(msg);
     msg.edit = async (p) => {
       const res = await origEdit(p);
       const lr = msg.embeds[0]?.data?.fields?.find((f)=>f.name==='Último motivo')?.value ?? '';
-      if (lr.includes(`Preparando operação: ${interruptOp}`)) { msg.__failNextFetch = true; }
+      const cpField = msg.embeds[0]?.data?.fields?.find((f)=>f.name==='Checkpoint')?.value ?? '';
+      const exp = expectedCompleted[interruptOp] ?? [];
+      const hasAll = exp.every((s) => cpField.includes(`"${s}"`));
+      const stepMap = { create_role:'role_created', create_category:'category_created', create_general:'general_created', put_topic_overwrite:'topic_overwrite_applied', put_moderator_overwrite:'moderator_overwrite_applied' };
+      const notYet = !cpField.includes(`"${stepMap[interruptOp]}"`);
+      if (lr.includes('Estou preparando a próxima etapa') && hasAll && notYet) { msg.__failNextFetch = true; }
       return res;
     };
     const origFetch = msg.fetch.bind(msg);
@@ -549,11 +563,13 @@ test('approvalProvisioning: interrupção após cada escrita confirmada retoma s
     let msg = makeRequestMessageObj({ record: baseRecord({ topic }), channel: approval });
     const origEdit = msg.edit.bind(msg);
     let armed = false;
+    const stepMap = { create_role: 'role_created', create_category: 'category_created', create_general: 'general_created', put_topic_overwrite: 'topic_overwrite_applied', put_moderator_overwrite: 'moderator_overwrite_applied' };
     msg.edit = async (p) => {
       if (armed) { armed = false; throw new Error('crash after confirmed'); }
       const res = await origEdit(p);
       const lr = msg.embeds[0]?.data?.fields?.find((f)=>f.name==='Último motivo')?.value ?? '';
-      if (lr.includes(`Etapa concluída: ${interruptAfter}`)) { armed = true; }
+      const cpField = msg.embeds[0]?.data?.fields?.find((f)=>f.name==='Checkpoint')?.value ?? '';
+      if (lr.includes('Uma etapa foi concluída') && cpField.includes(`"${stepMap[interruptAfter]}"`)) { armed = true; }
       return res;
     };
     await runProvisioning(guild, msg);
@@ -752,7 +768,7 @@ test('A1/A5: falha na confirmação pós-escrita do painel retorna AMBIGUOUS sem
   msg.edit = async (p) => {
     const res = await origEdit(p);
     const lr = msg.embeds[0]?.data?.fields?.find((f)=>f.name==='Último motivo')?.value ?? '';
-    if (lr.includes('Painel garantido. Finalizando aprovação.')) { msg.__failNextFetch = true; }
+    if (lr.includes('Painel atualizado. Estou finalizando o pedido.')) { msg.__failNextFetch = true; }
     return res;
   };
   const origFetch = msg.fetch.bind(msg);
@@ -785,7 +801,7 @@ test('A1/A5: falha na confirmação pós-escrita da finalização retorna AMBIGU
   msg.edit = async (p) => {
     const res = await origEdit(p);
     const lr = msg.embeds[0]?.data?.fields?.find((f)=>f.name==='Último motivo')?.value ?? '';
-    if (lr.includes('Tópico provisionado com sucesso.')) { msg.__failNextFetch = true; }
+    if (lr.includes('Tópico criado! Tudo certo.')) { msg.__failNextFetch = true; }
     return res;
   };
   const origFetch = msg.fetch.bind(msg);
@@ -960,7 +976,7 @@ function makeRecoveryChannels(guild) {
     ],
   });
   const server = makeChannel({ id: '200000000000000001', type: ChannelType.GuildCategory, name: 'SERVIDOR', guild });
-  const experience = makeChannel({ id: EXPERIENCE_ID, type: ChannelType.GuildText, name: 'experiencia', parentId: server.id, guild });
+  const experience = makeChannel({ id: EXPERIENCE_ID, type: ChannelType.GuildText, name: 'sua-experiencia', parentId: server.id, guild });
   const approval = makeChannel({ id: APPROVAL_ID, type: ChannelType.GuildText, name: 'aprovar', parentId: server.id, guild });
   for (const ch of [experience, approval]) {
     const store = new Map();

@@ -6,7 +6,7 @@ Precedência: pedido explícito do mantenedor no chat, depois `docs/especificaca
 
 ## Projeto
 
-Bot de Discord **Rukia**, exclusivo do servidor LAS NOCHES. Um único fluxo: o membro pede um tópico com `/pedido`, a moderação aprova ou recusa em `#aprovar`, o bot cria cargo, categoria e `#geral`, e cada membro escolhe seus tópicos no painel de `#experiencia`. Não há banco de dados: o Discord é a fonte de verdade.
+Bot de Discord **Rukia**, exclusivo do servidor LAS NOCHES. Um único fluxo: o membro pede um tópico com `/pedido`, a moderação aprova ou recusa em `#aprovar`, o bot cria cargo, categoria e `#geral`, e cada membro escolhe seus tópicos no painel de `#sua-experiencia`. Não há banco de dados: o Discord é a fonte de verdade.
 
 - Requisitos: `docs/especificacao.md`
 - Decisões, pendências e fontes: `docs/decisoes.md`
@@ -62,7 +62,7 @@ las-noches-bot/
 ```
 
 Arquivos de serviço relevantes (nomes podem evoluir, responsabilidades não devem se espalhar):
-- `serverSetup.js`: estrutura fixa `SERVIDOR/#experiencia/#aprovar` e permissões.
+- `serverSetup.js`: estrutura fixa `SERVIDOR/#sua-experiencia/#aprovar` e permissões.
 - `bootstrapGuild.js`: bootstrap idempotente por guild com lock.
 - `topicService.js`: normalização, identidade, capacidade e leitura de tópicos.
 - `topicProvisioning.js`: planejamento/reconciliação de provisionamento de tópico.
@@ -108,7 +108,7 @@ Nunca:
 ## Convenções
 
 - Instruções e documentação em PT-BR. Identificadores de código em inglês. Textos exibidos no Discord em PT-BR.
-- Nomes de domínio da especificação (`pedido`, `experiencia`, `aprovar`, `geral`, `membro`, `moderador`) aparecem como strings do Discord. No código, use `request`, `topic`, `panel`.
+- Nomes de domínio da especificação (`pedido`, `sua-experiencia`/`experiencia`, `aprovar`, `geral`, `membro`, `moderador`) aparecem como strings do Discord. No código, use `request`, `topic`, `panel`.
 - Comentários só quando explicam o porquê.
 
 ## Skills
@@ -120,10 +120,10 @@ Leia a SKILL.md completa da área antes de implementar nela.
 | `project-architecture` | estrutura de pastas, onde colocar uma regra, abstração ou dependência nova |
 | `discord-interactions` | slash commands, botões, menus, `interactionCreate`, `custom_id`, deploy de comandos |
 | `permissions-security` | permissões, overwrites, autorização, token, hierarquia de cargos |
-| `guild-bootstrap` | `ready`, `guildCreate`, categoria `SERVIDOR`, `#experiencia`, `#aprovar` |
+| `guild-bootstrap` | `ready`, `guildCreate`, categoria `SERVIDOR`, `#sua-experiencia`, `#aprovar` |
 | `topic-identity` | nome de tópico, normalização, duplicatas, tópicos válidos e órfãos |
 | `request-approval-flow` | `/pedido`, mensagem de pedido, Aprovar e Recusar, retomada após falha |
-| `topic-panel` | Embed e menu de `#experiencia`, aplicar e remover cargos de tópicos |
+| `topic-panel` | Embed e menu de `#sua-experiencia`, aplicar e remover cargos de tópicos |
 | `resilience-limits` | erros da API, rate limits, falhas parciais, logs, limites do Discord |
 | `js-checkjs-typing` | ESM, JSDoc, erros do `tsc` |
 | `quality-testing` | testes, revisão, atualização de dependências, definição de pronto |

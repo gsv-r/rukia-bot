@@ -18,7 +18,7 @@ Em `src/services/serverSetup.js`, `src/services/bootstrapGuild.js`, `src/events/
 - Entrada operacional: `bootstrapGuild({ guild, config, logger })`.
 - `bootstrapGuild` só age no `GUILD_ID` configurado e usa lock por guild (`withGuildLock`/`withKeyLock`) para evitar execução simultânea.
 - Chama `ensureServerSetup(...)`; se setup falhar/bloquear, retorna blockers/warnings e não tenta corrigir painel em estado inválido.
-- Se setup ok, localiza `#experiencia` e chama `ensurePanel(...)`.
+- Se setup ok, localiza `#sua-experiencia` e chama `ensurePanel(...)`.
 
 ## `serverSetup` (estrutura fixa)
 
@@ -31,7 +31,7 @@ Em `src/services/serverSetup.js`, `src/services/bootstrapGuild.js`, `src/events/
 
 ## Painel em bootstrap
 
-- `ensurePanel` localiza mensagem por marcador `las-noches:painel:v1` no histórico de `#experiencia`.
+- `ensurePanel` localiza mensagem por marcador `las-noches:painel:v1` no histórico de `#sua-experiencia`.
 - Duplicados: manter mais antigo, avisar, não apagar.
 - Se `ensurePanel` falhar após tentativa de escrita, resultado pode ser ambíguo (`ambiguous/writeAttempted`); bootstrap deve tratar como blocker e não assumir sucesso.
 

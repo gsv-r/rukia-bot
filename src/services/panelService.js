@@ -3,22 +3,98 @@ import {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
-  StringSelectMenuBuilder,
 } from 'discord.js';
 
-import { findValidTopics } from './topicService.js';
+import { fetchGuildSnapshot, findValidTopics } from './topicService.js';
+import { withKeyLock } from './guildLock.js';
+import { EXPERIENCE_CHANNEL_ID } from './fixedChannels.js';
 
 export const PANEL_MARKER = 'las-noches:painel:v1';
 export const PANEL_CUSTOM_IDS = /** @type {const} */ ({
+  TOGGLE_PREFIX: 'painel:t:',
+  // compat legado
   OPEN: 'painel:abrir',
-  SELECT: 'painel:selecionar',
+  LEGACY_TOGGLE_PREFIX: 'painel:alternar:',
   PAGE_PREFIX: 'painel:pagina:',
 });
 
-export const PANEL_TITLE = 'PERSONALIZE SUA EXPERIÊNCIA';
-export const PANEL_DESCRIPTION = 'Escolha os tópicos que deseja acompanhar na Rukia.\nOs canais dos tópicos escolhidos aparecerão para você.\nVocê pode alterar suas escolhas quando quiser.';
-export const PANEL_BUTTON_LABEL = 'ESCOLHER TÓPICOS';
-export const TOPICS_PER_PAGE = 25;
+export const PANEL_TITLE = 'Escolha seus tópicos';
+export const PANEL_DESCRIPTION = 'Toque nos tópicos que você quer acompanhar.\nOs canais vão aparecer pra você.\nPode mudar quando quiser.';
+export const TOPICS_PER_MESSAGE = 25;
+const PANEL_TOPICS_TTL_MS = 45_000;
+
+/** @type {Map<string, { topics: any[], at: number }>} */
+const panelTopicsCache = new Map();
+
+/** @param {string} guildId */
+export function invalidatePanelTopicsCache(guildId) {
+  if (typeof guildId === 'string') panelTopicsCache.delete(guildId);
+}
+
+export function _resetPanelTopicsCacheForTests() {
+  panelTopicsCache.clear();
+}
+
+/**
+ * Atualiza o painel público de #sua-experiencia para refletir tópicos válidos atuais.
+ * Invalida cache, busca snapshot fresco e garante painel. Não exclui canais/categorias/histórico.
+ * @param {{ guild: any, config: { guildId: string, memberRoleId: string, moderatorRoleId: string }, logger?: any }} deps
+ */
+export async function refreshPanelForGuild(deps) {
+  const { guild, config, logger } = deps ?? {};
+  const guildId = guild?.id;
+  if (!guild || !config || guildId !== config.guildId) {
+    return { ok: false, skipped: true, reason: 'guild_ignorada' };
+  }
+  return withKeyLock(`panel-sync:${guildId}`, async () => {
+    invalidatePanelTopicsCache(guildId);
+    const botUserId = guild?.client?.user?.id ?? guild?.members?.me?.id ?? null;
+    if (typeof botUserId !== 'string' || botUserId.length === 0) {
+      return { ok: false, skipped: false, reason: 'bot_user_indisponivel' };
+    }
+    /** @type {any} */
+    let channel = null;
+    try {
+      channel = guild.channels?.cache?.get?.(EXPERIENCE_CHANNEL_ID)
+        ?? await guild.channels?.fetch?.(EXPERIENCE_CHANNEL_ID);
+    } catch {
+      // keep channel null
+    }
+    if (!channel) {
+      return { ok: false, skipped: false, reason: 'experience_channel_indisponivel' };
+    }
+    return ensurePanel({
+      channel,
+      guild,
+      botUserId,
+      memberRoleId: config.memberRoleId,
+      moderatorRoleId: config.moderatorRoleId,
+      logger,
+    });
+  });
+}
+
+/**
+ * @param {{ guild: any, guildId?: string, memberRoleId: string, moderatorRoleId: string, botMemberId?: string|null, force?: boolean }} input
+ */
+export async function getValidTopicsCached(input) {
+  const guildId = input.guildId ?? input.guild?.id;
+  if (!guildId) throw new Error('guildId_ausente');
+  const now = Date.now();
+  const cached = panelTopicsCache.get(guildId);
+  if (!input.force && cached && (now - cached.at) < PANEL_TOPICS_TTL_MS) {
+    return { topics: cached.topics, source: 'cache' };
+  }
+  const snapshot = await fetchGuildSnapshot(input.guild);
+  const topics = getValidTopicsForPanel(snapshot, {
+    guildId: snapshot.guildId ?? guildId,
+    memberRoleId: input.memberRoleId,
+    moderatorRoleId: input.moderatorRoleId,
+    botMemberId: /** @type {any} */ (snapshot).botMemberId ?? input.botMemberId ?? input.guild?.members?.me?.id ?? input.guild?.client?.user?.id ?? null,
+  });
+  panelTopicsCache.set(guildId, { topics, at: now });
+  return { topics, source: 'fetch', snapshot };
+}
 
 /** @param {unknown} value */
 function isSnowflake(value) {
@@ -30,22 +106,73 @@ function getFooterText(embed) {
   return embed?.footer?.text ?? embed?.data?.footer?.text ?? null;
 }
 
+/** @param {string|null|undefined} text */
+function hasPanelMarker(text) {
+  return typeof text === 'string' && (text === PANEL_MARKER || text.startsWith(`${PANEL_MARKER} `) || text.startsWith(`${PANEL_MARKER}(`) || text.startsWith(`${PANEL_MARKER} •`));
+}
+
 /** @param {any} message @param {string} botUserId */
 function isPanelMessage(message, botUserId) {
   if (!message || message.author?.id !== botUserId) return false;
   const embed = message.embeds?.[0];
-  return getFooterText(embed) === PANEL_MARKER;
+  return hasPanelMarker(getFooterText(embed));
 }
 
+/** @param {any[]} [topics] */
+function normalizeTopics(topics) {
+  return (topics ?? []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'pt-BR'));
+}
+
+/** @param {any[]} topics @param {number} index @param {number} total */
+export function buildPublicPanelMessage(topics, index = 0, total = 1) {
+  const footer = total > 1 ? `${PANEL_MARKER} • ${index + 1}/${total}` : PANEL_MARKER;
+  const embed = new EmbedBuilder()
+    .setTitle(PANEL_TITLE)
+    .setDescription(PANEL_DESCRIPTION)
+    .setFooter({ text: footer });
+
+  /** @type {ActionRowBuilder<ButtonBuilder>[]} */
+  const rows = [];
+  for (let i = 0; i < topics.length; i += 5) {
+    const row = /** @type {ActionRowBuilder<ButtonBuilder>} */ (new ActionRowBuilder());
+    for (const topic of topics.slice(i, i + 5)) {
+      row.addComponents(
+        new ButtonBuilder()
+          .setCustomId(`${PANEL_CUSTOM_IDS.TOGGLE_PREFIX}${topic.roleId}`)
+          .setLabel(topic.name)
+          .setStyle(ButtonStyle.Secondary),
+      );
+    }
+    rows.push(row);
+  }
+
+  return { embeds: [embed], components: rows, allowedMentions: { parse: [] } };
+}
+
+/** @param {any[]} topics */
+export function buildPublicPanelMessages(topics) {
+  const normalized = normalizeTopics(topics);
+  if (normalized.length === 0) {
+    return [buildPublicPanelMessage([], 0, 1)];
+  }
+  /** @type {any[]} */
+  const messages = [];
+  for (let i = 0; i < normalized.length; i += TOPICS_PER_MESSAGE) {
+    const chunk = normalized.slice(i, i + TOPICS_PER_MESSAGE);
+    const index = messages.length;
+    messages.push({ chunk, index });
+  }
+  const total = messages.length;
+  return messages.map((m) => buildPublicPanelMessage(m.chunk, m.index, total));
+}
+
+// Compat: mensagem informativa antiga sem args
 export function buildPanelMessage() {
   const embed = new EmbedBuilder()
     .setTitle(PANEL_TITLE)
     .setDescription(PANEL_DESCRIPTION)
     .setFooter({ text: PANEL_MARKER });
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(PANEL_CUSTOM_IDS.OPEN).setLabel(PANEL_BUTTON_LABEL).setStyle(ButtonStyle.Primary),
-  );
-  return { embeds: [embed], components: [row], allowedMentions: { parse: [] } };
+  return { embeds: [embed], components: [], allowedMentions: { parse: [] } };
 }
 
 /** @param {any} a @param {any} b */
@@ -58,8 +185,10 @@ function samePanelContent(a, b) {
   const descB = eb?.data?.description ?? eb?.description;
   const footA = ea?.data?.footer?.text ?? ea?.footer?.text;
   const footB = eb?.data?.footer?.text ?? eb?.footer?.text;
-  const compA = JSON.stringify(a?.components?.[0]?.components?.map((/** @type {any} */ c) => ({ custom_id: c.data?.custom_id ?? c.customId, label: c.data?.label ?? c.label, style: c.data?.style ?? c.style })) ?? []);
-  const compB = JSON.stringify(b?.components?.[0]?.components?.map((/** @type {any} */ c) => ({ custom_id: c.data?.custom_id ?? c.customId, label: c.data?.label ?? c.label, style: c.data?.style ?? c.style })) ?? []);
+  const rowsA = a?.components ?? [];
+  const rowsB = b?.components ?? [];
+  const compA = JSON.stringify(rowsA.flatMap((/** @type {any} */ row) => (row?.components ?? []).map((/** @type {any} */ c) => ({ custom_id: c.data?.custom_id ?? c.customId, label: c.data?.label ?? c.label, style: c.data?.style ?? c.style, disabled: c.data?.disabled ?? c.disabled }))));
+  const compB = JSON.stringify(rowsB.flatMap((/** @type {any} */ row) => (row?.components ?? []).map((/** @type {any} */ c) => ({ custom_id: c.data?.custom_id ?? c.customId, label: c.data?.label ?? c.label, style: c.data?.style ?? c.style, disabled: c.data?.disabled ?? c.disabled }))));
   return titleA === titleB && descA === descB && footA === footB && compA === compB;
 }
 
@@ -88,20 +217,34 @@ export async function findPanelMessages(channel, botUserId) {
 }
 
 /**
- * @param {{ channel: any, botUserId: string, logger?: any }} deps
+ * Garante o painel permanente em #sua-experiencia. Suporta múltiplas mensagens quando >25 tópicos.
+ * @param {{ channel: any, guild?: any, botUserId: string, memberRoleId?: string, moderatorRoleId?: string, topics?: any[], logger?: any }} deps
  */
 export async function ensurePanel(deps) {
-  const { channel, botUserId, logger } = deps ?? {};
+  const { channel, guild, botUserId, memberRoleId, moderatorRoleId, topics: topicsArg, logger } = deps ?? {};
   const result = {
     ok: false,
     action: 'blocked',
-    messageId: null,
+    messageId: /** @type {string|null} */ (null),
+    messageIds: /** @type {string[]} */ ([]),
     warnings: /** @type {string[]} */ ([]),
     errors: /** @type {string[]} */ ([]),
     writeAttempted: false,
     ambiguous: false,
   };
   if (!channel || !isSnowflake(botUserId)) { result.errors.push('deps_invalidas'); return result; }
+
+  let topics = topicsArg;
+  let topicsUnknown = false;
+  if (!Array.isArray(topics) && guild && isSnowflake(memberRoleId) && isSnowflake(moderatorRoleId)) {
+    try {
+      const snapshot = await fetchGuildSnapshot(guild);
+      topics = getValidTopicsForPanel(snapshot, { guildId: snapshot.guildId ?? guild.id, memberRoleId, moderatorRoleId, botMemberId: /** @type {any} */ (snapshot).botMemberId ?? botUserId });
+    } catch (error) {
+      result.warnings.push(`fetch_topics_falhou:${/** @type {any} */ (error)?.code ?? 'unknown'}`);
+      topicsUnknown = true;
+    }
+  }
 
   let panels;
   try {
@@ -114,58 +257,93 @@ export async function ensurePanel(deps) {
     return result;
   }
 
-  const desired = buildPanelMessage();
-  if (panels.length === 0) {
-    try {
-      const sent = await channel.send(desired);
+  if (topicsUnknown) {
+    if (panels.length > 0) {
       result.ok = true;
-      result.action = 'created';
-      result.writeAttempted = true;
+      result.action = 'unchanged';
+      result.writeAttempted = false;
       result.ambiguous = false;
-      result.messageId = sent?.id ?? null;
+      result.messageId = panels[0].id;
+      result.messageIds = panels.map((p) => p.id);
       return result;
-    } catch (error) {
-      // Escrita externa pode ter ocorrido sem confirmação confiável.
-      result.action = 'error';
+    }
+    // Sem painel existente e sem tópicos: cria painel vazio para manter idempotência; será atualizado quando tópicos forem resolvíveis.
+    topics = [];
+  }
+
+  if (!topicsUnknown && Array.isArray(topics)) {
+    const gid = guild?.id ?? channel?.guildId ?? channel?.guild?.id ?? null;
+    if (typeof gid === 'string') {
+      panelTopicsCache.set(gid, { topics: normalizeTopics(topics), at: Date.now() });
+    }
+  }
+  const desiredMessages = Array.isArray(topics) ? buildPublicPanelMessages(topics) : [buildPanelMessage()];
+  const kept = panels.slice(0, desiredMessages.length);
+  const surplus = panels.slice(desiredMessages.length);
+  if (surplus.length > 0) {
+    result.warnings.push('paineis_excedentes_detectados');
+  }
+
+  /** @param {string} action @param {boolean} ambiguous @param {any} error */
+  const fail = (action, ambiguous, error) => {
+    result.ok = false;
+    result.action = 'error';
+    result.writeAttempted = true;
+    result.ambiguous = ambiguous;
+    result.errors.push(`${action}:${/** @type {any} */ (error)?.code ?? 'unknown'}`);
+    return result;
+  };
+
+  // Atualiza/cria mensagens necessárias em ordem
+  for (let i = 0; i < desiredMessages.length; i++) {
+    const desired = desiredMessages[i];
+    const existing = kept[i];
+    if (!existing) {
+      try {
+        const sent = await channel.send(desired);
+        result.writeAttempted = true;
+        if (sent?.id) result.messageIds.push(sent.id);
+      } catch (error) {
+        return fail('create_panel_falhou', true, error);
+      }
+      continue;
+    }
+
+    const current = { embeds: existing.embeds, components: existing.components };
+    if (samePanelContent(current, desired)) {
+      result.messageIds.push(existing.id);
+      continue;
+    }
+    try {
+      const edited = await existing.edit(desired);
       result.writeAttempted = true;
-      result.ambiguous = true;
-      result.errors.push(`create_panel_falhou:${/** @type {any} */ (error)?.code ?? 'unknown'}`);
-      return result;
+      result.messageIds.push(edited?.id ?? existing.id);
+    } catch (error) {
+      return fail('edit_panel_falhou', true, error);
     }
   }
 
-  if (panels.length > 1) {
-    result.warnings.push('paineis_duplicados_mantido_mais_antigo');
-    try { logger?.warn?.('[panel] paineis duplicados', { count: panels.length, kept: panels[0].id }); } catch { /* ignore */ }
+  // Remove excedentes apenas se forem painéis nossos identificados
+  for (const msg of surplus) {
+    try {
+      if (typeof msg.delete === 'function') {
+        await msg.delete();
+        result.writeAttempted = true;
+      } else {
+        result.warnings.push('painel_excedente_nao_removido');
+      }
+    } catch (error) {
+      result.warnings.push(`painel_excedente_nao_removido:${/** @type {any} */ (error)?.code ?? 'unknown'}`);
+      try { logger?.warn?.('[panel] falha ao remover painel excedente', { id: msg?.id }); } catch { /* ignore */ }
+    }
   }
 
-  const panel = panels[0];
-  result.messageId = panel.id;
-  const current = { embeds: panel.embeds, components: panel.components };
-  if (samePanelContent(current, desired)) {
-    result.ok = true;
-    result.action = 'unchanged';
-    result.writeAttempted = false;
-    result.ambiguous = false;
-    return result;
-  }
-
-  try {
-    const edited = await panel.edit(desired);
-    result.ok = true;
-    result.action = 'updated';
-    result.writeAttempted = true;
-    result.ambiguous = false;
-    result.messageId = edited?.id ?? panel.id;
-    return result;
-  } catch (error) {
-    // Escrita externa pode ter ocorrido sem confirmação confiável.
-    result.action = 'error';
-    result.writeAttempted = true;
-    result.ambiguous = true;
-    result.errors.push(`edit_panel_falhou:${/** @type {any} */ (error)?.code ?? 'unknown'}`);
-    return result;
-  }
+  result.ok = true;
+  result.action = result.writeAttempted ? (panels.length === 0 ? 'created' : 'updated') : 'unchanged';
+  if (panels.length === desiredMessages.length && !result.writeAttempted) result.action = 'unchanged';
+  result.messageId = result.messageIds[0] ?? null;
+  result.ambiguous = false;
+  return result;
 }
 
 /** @param {any} snapshot @param {any} options */
@@ -175,44 +353,51 @@ export function getValidTopicsForPanel(snapshot, options) {
 }
 
 /**
- * @param {{ topics: any[], memberRoleIds: string[], page?: number }} input
+ * Botões de tópico. Para painel público, memberRoleIds vazio => todos Secondary.
+ * @param {{ topics: any[], memberRoleIds?: string[], page?: number, publicPanel?: boolean }} input
  */
-export function buildTopicSelect(input) {
-  const { topics, memberRoleIds, page = 0 } = input;
-  const totalPages = Math.max(1, Math.ceil(topics.length / TOPICS_PER_PAGE));
+export function buildTopicButtons(input) {
+  const { topics, memberRoleIds = [], page = 0, publicPanel = false } = input;
+  const perPage = TOPICS_PER_MESSAGE;
+  const totalPages = Math.max(1, Math.ceil(topics.length / perPage));
   const safePage = Math.min(Math.max(0, page), totalPages - 1);
-  const start = safePage * TOPICS_PER_PAGE;
-  const pageTopics = topics.slice(start, start + TOPICS_PER_PAGE);
-  const memberSet = new Set(memberRoleIds ?? []);
+  const start = safePage * perPage;
+  const pageTopics = topics.slice(start, start + perPage);
+  const memberSet = new Set(publicPanel ? [] : memberRoleIds);
 
-  const selectCustomId = safePage === 0 ? PANEL_CUSTOM_IDS.SELECT : `${PANEL_CUSTOM_IDS.SELECT}:${safePage}`;
-  const menu = new StringSelectMenuBuilder()
-    .setCustomId(selectCustomId)
-    .setPlaceholder('Selecione os tópicos desta página')
-    .setMinValues(0)
-    .setMaxValues(Math.max(1, pageTopics.length));
-
-  for (const topic of pageTopics) {
-    menu.addOptions({
-      label: topic.name,
-      value: topic.roleId,
-      default: memberSet.has(topic.roleId),
-    });
+  /** @type {ActionRowBuilder<ButtonBuilder>[]} */
+  const rows = [];
+  for (let i = 0; i < pageTopics.length; i += 5) {
+    const row = /** @type {ActionRowBuilder<ButtonBuilder>} */ (new ActionRowBuilder());
+    for (const topic of pageTopics.slice(i, i + 5)) {
+      const selected = !publicPanel && memberSet.has(topic.roleId);
+      row.addComponents(
+        new ButtonBuilder()
+          .setCustomId(publicPanel ? `${PANEL_CUSTOM_IDS.TOGGLE_PREFIX}${topic.roleId}` : `${PANEL_CUSTOM_IDS.LEGACY_TOGGLE_PREFIX}${safePage}:${topic.roleId}`)
+          .setLabel(topic.name)
+          .setStyle(selected ? ButtonStyle.Success : ButtonStyle.Secondary),
+      );
+    }
+    rows.push(row);
   }
 
-  const rows = [new ActionRowBuilder().addComponents(menu)];
-  if (totalPages > 1) {
-    rows.push(new ActionRowBuilder().addComponents(
+  if (!publicPanel && totalPages > 1) {
+    rows.push(/** @type {ActionRowBuilder<ButtonBuilder>} */ (/** @type {unknown} */ (new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(`${PANEL_CUSTOM_IDS.PAGE_PREFIX}${safePage - 1}`).setLabel('Anterior').setStyle(ButtonStyle.Secondary).setDisabled(safePage === 0),
       new ButtonBuilder().setCustomId(`${PANEL_CUSTOM_IDS.PAGE_PREFIX}${safePage + 1}`).setLabel('Próxima').setStyle(ButtonStyle.Secondary).setDisabled(safePage >= totalPages - 1),
-    ));
+    ))));
   }
 
   return { components: rows, page: safePage, totalPages, pageTopics, topicIds: pageTopics.map((t) => t.roleId) };
 }
 
+/** @deprecated compat */
+/** @param {any} input */
+export function buildTopicSelect(input) {
+  return buildTopicButtons(input);
+}
+
 /**
- * Calcula diff apenas para tópicos da página exibida.
  * @param {{ selectedRoleIds: string[], memberRoleIds: string[], pageTopicIds: string[], validTopicIds: string[] }} input
  */
 export function computeTopicDiff(input) {
@@ -223,18 +408,9 @@ export function computeTopicDiff(input) {
   const selectedSet = new Set(selectedValid);
   const ignored = input.selectedRoleIds.filter((id) => !validSet.has(id));
   const outOfPage = input.selectedRoleIds.filter((id) => validSet.has(id) && !pageSet.has(id));
-
   const toAdd = selectedValid.filter((id) => !memberSet.has(id));
   const toRemove = input.pageTopicIds.filter((id) => memberSet.has(id) && !selectedSet.has(id) && validSet.has(id));
-
-  return {
-    toAdd,
-    toRemove,
-    ignored, // compat: IDs inválidos
-    ignoredDetails: ignored.map((id) => ({ id, reason: 'id_invalido_ou_indisponivel' })),
-    outOfPage: outOfPage.map((id) => ({ id, reason: 'fora_pagina_atual' })),
-    selectedValid,
-  };
+  return { toAdd, toRemove, ignored, ignoredDetails: ignored.map((id) => ({ id, reason: 'id_invalido_ou_indisponivel' })), outOfPage: outOfPage.map((id) => ({ id, reason: 'fora_pagina_atual' })), selectedValid };
 }
 
 /**
@@ -265,49 +441,256 @@ export async function applyTopicRoles(input) {
   return result;
 }
 
+/** @param {any} member */
+function getMemberRoleIds(member) {
+  return [...(member?.roles?.cache?.keys?.() ?? member?.roles?.cache?.map?.((/** @type {any} */ r) => r.id) ?? [])];
+}
+
+/** @param {any[]} topics @param {string} roleId */
+function roleDisplay(topics, roleId) {
+  const topic = (topics ?? []).find((t) => t.roleId === roleId);
+  return topic?.name ?? 'tópico';
+}
+
 /**
- * Handler lógico para abertura do painel (sem roteamento global).
- * @param {{ snapshot: any, member: any, memberRoleId: string, moderatorRoleId: string, page?: number }} input
+ * @param {any[]} topics
+ * @param {string[]} memberRoleIds
+ * @param {number} page
  */
-export function buildPanelOpenResponse(input) {
-  const { snapshot, member, memberRoleId, moderatorRoleId, page = 0 } = input;
-  const memberRoleIds = [...(member?.roles?.cache?.keys?.() ?? member?.roles?.cache?.map?.((/** @type {any} */ r) => r.id) ?? [])];
+function buildPrivatePanelComponents(topics, memberRoleIds, page) {
+  const view = buildTopicButtons({ topics, memberRoleIds, page, publicPanel: false });
+  return { components: view.components, page: view.page, totalPages: view.totalPages, pageTopicIds: view.topicIds };
+}
+
+/**
+ * Toggle de tópico com resposta efêmera individual. Nunca altera mensagem pública.
+ * Após sucesso em add/remove, não faz refetch forçado: usa estado pré-operação + alteração confirmada.
+ * @param {{ snapshot?: any, topics?: any[], guild?: any, userId?: string, member?: any, roleId: string, memberRoleId: string, moderatorRoleId: string, page?: number }} input
+ */
+export async function handlePanelToggle(input) {
+  const { roleId, memberRoleId, moderatorRoleId } = input;
+  const page = Number.isInteger(input.page) && (input.page ?? 0) >= 0 ? /** @type {number} */ (input.page) : 0;
+  const guild = input.guild ?? input.member?.guild ?? null;
+  const userId = input.userId ?? input.member?.id ?? input.member?.user?.id;
+  const guildId = guild?.id ?? input.snapshot?.guildId ?? 'unknown';
+  const lockKey = `panel:${guildId}:${userId}`;
+
+  return withKeyLock(lockKey, async () => {
+    const fetchFreshMember = async () => {
+      if (guild?.members?.fetch) return guild.members.fetch({ user: userId, force: true });
+      if (typeof input.member?.fetch === 'function') return input.member.fetch();
+      throw new Error('member_fetch_indisponivel');
+    };
+
+    if (!guild || !userId) {
+      return { ok: false, status: 'error', ephemeral: true, content: 'Não deu pra confirmar seus tópicos agora. Tenta de novo.' };
+    }
+
+    /** @type {any[]} */
+    let topics;
+    if (Array.isArray(input.topics)) {
+      topics = normalizeTopics(input.topics);
+    } else if (input.snapshot) {
+      topics = getValidTopicsForPanel(input.snapshot, {
+        guildId: input.snapshot.guildId ?? guildId,
+        memberRoleId,
+        moderatorRoleId,
+        botMemberId: input.snapshot.botMemberId,
+      });
+    } else {
+      const fetched = await getValidTopicsCached({ guild, guildId, memberRoleId, moderatorRoleId, botMemberId: guild?.members?.me?.id ?? guild?.client?.user?.id ?? null });
+      topics = fetched.topics;
+    }
+
+    const validTopicIds = new Set(topics.map((t) => t.roleId));
+    if (!validTopicIds.has(roleId)) {
+      // Se tópico não está no cache, tenta um refresh forçado uma vez para evitar falso negativo por cache stale.
+      if (!input.snapshot && !Array.isArray(input.topics)) {
+        try {
+          const refreshed = await getValidTopicsCached({ guild, guildId, memberRoleId, moderatorRoleId, botMemberId: guild?.members?.me?.id ?? guild?.client?.user?.id ?? null, force: true });
+          topics = refreshed.topics;
+        } catch { /* mantém topics atuais */ }
+      }
+    }
+    const validAfterRefresh = new Set(topics.map((t) => t.roleId));
+    if (!validAfterRefresh.has(roleId)) {
+      return { ok: true, status: 'ignored', ephemeral: true, content: 'Esse tópico não está mais disponível.' };
+    }
+
+    /** @type {any} */
+    let currentMember;
+    /** @type {string[]} */
+    let currentRoleIds;
+    try {
+      currentMember = await fetchFreshMember();
+      currentRoleIds = getMemberRoleIds(currentMember);
+    } catch {
+      return { ok: false, status: 'unconfirmed', ephemeral: true, content: 'Não deu pra confirmar seus tópicos agora. Tenta de novo.' };
+    }
+
+    const isAuthorized = currentRoleIds.includes(memberRoleId) || currentRoleIds.includes(moderatorRoleId);
+    if (!isAuthorized) return { ok: false, status: 'unauthorized', ephemeral: true, content: 'Você não pode usar esse painel.' };
+
+    const name = roleDisplay(topics, roleId);
+    const hadRole = currentRoleIds.includes(roleId);
+    const applied = await applyTopicRoles({
+      member: currentMember,
+      toAdd: hadRole ? [] : [roleId],
+      toRemove: hadRole ? [roleId] : [],
+    });
+
+    if (!applied.ok) {
+      // Falha: não apresenta alteração como concluída. Reconstrói UI com estado pré-operação.
+      const panel = buildPrivatePanelComponents(topics, currentRoleIds, page);
+      return {
+        ok: false,
+        status: 'partial',
+        ephemeral: true,
+        content: `Não deu pra mudar **${name}**. Tenta de novo.`,
+        components: panel.components,
+        page: panel.page,
+        totalPages: panel.totalPages,
+        applied,
+      };
+    }
+
+    // Sucesso: atualiza estado local sem refetch forçado.
+    const effectiveRoleIds = hadRole
+      ? currentRoleIds.filter((id) => id !== roleId)
+      : [...currentRoleIds, roleId];
+    const panel = buildPrivatePanelComponents(topics, effectiveRoleIds, page);
+    const content = hadRole
+      ? `Você saiu de **${name}**.`
+      : `Você entrou em **${name}**. O canal já deve aparecer pra você.`;
+    return {
+      ok: true,
+      status: 'ok',
+      ephemeral: true,
+      content,
+      components: panel.components,
+      page: panel.page,
+      totalPages: panel.totalPages,
+      applied,
+    };
+  });
+}
+
+/**
+ * Constrói resposta efêmera do painel privado (sem alternar tópico). Usado para navegação de página.
+ * @param {{ guild?: any, snapshot?: any, topics?: any[], userId?: string, member?: any, memberRoleId: string, moderatorRoleId: string, page?: number }} input
+ */
+export async function buildPrivatePanelResponse(input) {
+  const { memberRoleId, moderatorRoleId, page = 0 } = input;
+  const guild = input.guild ?? input.member?.guild ?? null;
+  const userId = input.userId ?? input.member?.id ?? input.member?.user?.id;
+  if (!guild || !userId) return { ok: false, status: 'error', ephemeral: true, content: 'Não deu pra abrir o painel agora. Tenta de novo.' };
+
+  /** @type {any} */
+  let realMember;
+  try {
+    if (guild?.members?.fetch) {
+      realMember = await guild.members.fetch({ user: userId, force: true });
+    } else if (typeof input.member?.fetch === 'function') {
+      realMember = await input.member.fetch();
+    } else {
+      throw new Error('member_fetch_indisponivel');
+    }
+  } catch {
+    return { ok: false, status: 'error', ephemeral: true, content: 'Não deu pra confirmar seus tópicos agora. Tenta de novo.' };
+  }
+
+  const memberRoleIds = getMemberRoleIds(realMember);
   const isAuthorized = memberRoleIds.includes(memberRoleId) || memberRoleIds.includes(moderatorRoleId);
-  if (!isAuthorized) return { ok: false, status: 'unauthorized', ephemeral: true, content: 'Você não tem permissão para usar este painel.' };
+  if (!isAuthorized) return { ok: false, status: 'unauthorized', ephemeral: true, content: 'Você não pode usar esse painel.' };
 
-  const topics = getValidTopicsForPanel(snapshot, { guildId: snapshot.guildId, memberRoleId, moderatorRoleId, botMemberId: snapshot.botMemberId });
-  if (topics.length === 0) return { ok: true, status: 'empty', ephemeral: true, content: 'Ainda não há tópicos disponíveis.' };
+  /** @type {any[]} */
+  let topics;
+  if (Array.isArray(input.topics)) {
+    topics = normalizeTopics(input.topics);
+  } else if (input.snapshot) {
+    topics = getValidTopicsForPanel(input.snapshot, { guildId: input.snapshot.guildId ?? guild.id, memberRoleId, moderatorRoleId, botMemberId: input.snapshot.botMemberId });
+  } else {
+    const fetched = await getValidTopicsCached({ guild, guildId: guild.id, memberRoleId, moderatorRoleId, botMemberId: guild?.members?.me?.id ?? guild?.client?.user?.id ?? null });
+    topics = fetched.topics;
+  }
 
-  const menu = buildTopicSelect({ topics, memberRoleIds, page });
-  const pageNote = menu.totalPages > 1 ? ` Página ${menu.page + 1}/${menu.totalPages}.` : '';
+  if (topics.length === 0) return { ok: true, status: 'empty', ephemeral: true, content: 'Ainda não tem tópicos disponíveis.' };
+
+  const panel = buildPrivatePanelComponents(topics, memberRoleIds, page);
+  const pageNote = panel.totalPages > 1 ? ` Página ${panel.page + 1}/${panel.totalPages}.` : '';
   return {
     ok: true,
     status: 'ok',
     ephemeral: true,
-    content: `Selecione os tópicos que deseja acompanhar. A seleção altera apenas os tópicos exibidos nesta página.${pageNote}`,
-    components: menu.components,
-    page: menu.page,
-    totalPages: menu.totalPages,
-    pageTopicIds: menu.topicIds,
+    content: `Toque em um tópico pra entrar ou sair.${pageNote}`,
+    components: panel.components,
+    page: panel.page,
+    totalPages: panel.totalPages,
+    pageTopicIds: panel.pageTopicIds,
   };
 }
 
 /**
- * Handler lógico para seleção (sem roteamento global).
- * @param {{ snapshot: any, member: any, selectedRoleIds: string[], memberRoleId: string, moderatorRoleId: string, page?: number }} input
+ * Compat legado para testes/fluxos antigos; não usado pelo painel público.
+ * @param {{ snapshot: any, guild?: any, userId?: string, member?: any, memberRoleId: string, moderatorRoleId: string, page?: number }} input
  */
-export async function handlePanelSelect(input) {
-  const { snapshot, member, selectedRoleIds, memberRoleId, moderatorRoleId, page = 0 } = input;
-  const memberRoleIds = [...(member?.roles?.cache?.keys?.() ?? member?.roles?.cache?.map?.((/** @type {any} */ r) => r.id) ?? [])];
+export async function buildPanelOpenResponse(input) {
+  const { snapshot, memberRoleId, moderatorRoleId, page = 0 } = input;
+  const guild = input.guild ?? input.member?.guild ?? null;
+  const userId = input.userId ?? input.member?.id ?? input.member?.user?.id;
+  if (!guild || !userId) return { ok: false, status: 'error', ephemeral: true, content: 'Não deu pra abrir o painel agora. Tenta de novo.' };
+
+  /** @type {any} */
+  let realMember;
+  try {
+    if (guild?.members?.fetch) {
+      realMember = await guild.members.fetch({ user: userId, force: true });
+    } else if (typeof input.member?.fetch === 'function') {
+      realMember = await input.member.fetch();
+    } else {
+      throw new Error('member_fetch_indisponivel');
+    }
+  } catch {
+    return { ok: false, status: 'error', ephemeral: true, content: 'Não deu pra confirmar seus tópicos agora. Tenta de novo.' };
+  }
+
+  const memberRoleIds = getMemberRoleIds(realMember);
   const isAuthorized = memberRoleIds.includes(memberRoleId) || memberRoleIds.includes(moderatorRoleId);
-  if (!isAuthorized) return { ok: false, status: 'unauthorized', ephemeral: true, content: 'Você não tem permissão para usar este painel.' };
+  if (!isAuthorized) return { ok: false, status: 'unauthorized', ephemeral: true, content: 'Você não pode usar esse painel.' };
 
-  const topics = getValidTopicsForPanel(snapshot, { guildId: snapshot.guildId, memberRoleId, moderatorRoleId, botMemberId: snapshot.botMemberId });
+  const topics = getValidTopicsForPanel(snapshot, { guildId: snapshot.guildId ?? guild.id, memberRoleId, moderatorRoleId, botMemberId: snapshot.botMemberId });
+  if (topics.length === 0) return { ok: true, status: 'empty', ephemeral: true, content: 'Ainda não tem tópicos disponíveis.' };
+
+  const view = buildTopicButtons({ topics, memberRoleIds, page, publicPanel: false });
+  const pageNote = view.totalPages > 1 ? ` Página ${view.page + 1}/${view.totalPages}.` : '';
+  return {
+    ok: true,
+    status: 'ok',
+    ephemeral: true,
+    content: `Toque em um tópico pra entrar ou sair.${pageNote}`,
+    components: view.components,
+    page: view.page,
+    totalPages: view.totalPages,
+    pageTopicIds: view.topicIds,
+  };
+}
+
+/** @deprecated compat */
+/** @param {any} input */
+export async function handlePanelSelect(input) {
+  const { selectedRoleIds } = input;
+  const memberRoleIds = getMemberRoleIds(input.member);
+  const topics = getValidTopicsForPanel(input.snapshot, {
+    guildId: input.snapshot.guildId,
+    memberRoleId: input.memberRoleId,
+    moderatorRoleId: input.moderatorRoleId,
+    botMemberId: input.snapshot.botMemberId,
+  });
   const validTopicIds = topics.map((t) => t.roleId);
-  const menu = buildTopicSelect({ topics, memberRoleIds, page });
-  const diff = computeTopicDiff({ selectedRoleIds, memberRoleIds, pageTopicIds: menu.topicIds, validTopicIds });
-  const applied = await applyTopicRoles({ member, toAdd: diff.toAdd, toRemove: diff.toRemove });
-
+  const view = buildTopicButtons({ topics, memberRoleIds, page: input.page ?? 0, publicPanel: false });
+  const diff = computeTopicDiff({ selectedRoleIds: selectedRoleIds ?? [], memberRoleIds, pageTopicIds: view.topicIds, validTopicIds });
+  const applied = await applyTopicRoles({ member: input.member, toAdd: diff.toAdd, toRemove: diff.toRemove });
+  const updatedView = buildTopicButtons({ topics, memberRoleIds: getMemberRoleIds(input.member), page: view.page, publicPanel: false });
   const lines = [];
   if (applied.added.length > 0) lines.push(`Adicionados: ${applied.added.length}.`);
   if (applied.removed.length > 0) lines.push(`Removidos: ${applied.removed.length}.`);
@@ -315,13 +698,5 @@ export async function handlePanelSelect(input) {
   if (diff.outOfPage.length > 0) lines.push('Tópicos de outra página foram ignorados; a seleção altera apenas a página exibida.');
   if (applied.errors.length > 0) lines.push('Algumas alterações não puderam ser aplicadas.');
   if (lines.length === 0) lines.push('Nenhuma alteração foi necessária.');
-
-  return {
-    ok: applied.ok,
-    status: applied.ok ? 'ok' : 'partial',
-    ephemeral: true,
-    content: lines.join(' '),
-    diff,
-    applied,
-  };
+  return { ok: applied.ok, status: applied.ok ? 'ok' : 'partial', ephemeral: true, content: lines.join(' '), components: updatedView.components, page: updatedView.page, totalPages: updatedView.totalPages, pageTopicIds: updatedView.topicIds, diff, applied };
 }

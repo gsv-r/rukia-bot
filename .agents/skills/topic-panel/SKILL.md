@@ -1,69 +1,58 @@
 ---
 name: topic-panel
-description: Use quando for criar ou alterar o Embed permanente de #experiencia, o bot√£o ESCOLHER T√ìPICOS, o menu de sele√ß√£o m√∫ltipla, a pagina√ß√£o do menu ou a aplica√ß√£o e remo√ß√£o de cargos de t√≥picos de um membro.
+description: Use quando for criar ou alterar o painel permanente de #sua-experiencia, os botıes p˙blicos de seleÁ„o de tÛpicos, mensagens adicionais do painel, ou a aplicaÁ„o e remoÁ„o de cargos de tÛpicos de um membro.
 ---
 
-# Painel de t√≥picos
+# Painel de tÛpicos
 
 ## Objetivo
 
-Permitir que cada membro escolha os t√≥picos que quer ver, mudando s√≥ cargos de t√≥pico e preservando todo o resto.
+Permitir que cada membro escolha os tÛpicos que quer ver, mudando sÛ cargos de tÛpico e preservando todo o resto.
 
 ## Quando usar
 
-Em `panelService.js` e nos tratadores `painel:abrir` e `painel:selecionar`. A cria√ß√£o da mensagem na inicializa√ß√£o est√° em `guild-bootstrap`.
+Em `panelService.js` e no tratador `painel:t:<roleId>` em `interactionCreate.js`. A criaÁ„o/atualizaÁ„o do painel na inicializaÁ„o e apÛs aprovaÁıes est· em `guild-bootstrap`/`approvalProvisioning`.
 
 ## Mensagem permanente
 
-- Uma √∫nica mensagem do bot em `#experiencia`, com Embed e um bot√£o.
-- T√≠tulo `PERSONALIZE SUA EXPERI√äNCIA`. Descri√ß√£o: "Escolha os t√≥picos que deseja acompanhar na Rukia. Os canais dos t√≥picos escolhidos aparecer√£o para voc√™. Voc√™ pode alterar suas escolhas quando quiser." Bot√£o `ESCOLHER T√ìPICOS` com `custom_id` `painel:abrir`.
-- Rodap√© com o marcador `las-noches:painel:v1`, usado para localizar a mensagem.
-- `ensurePanel()` √© idempotente: localiza, edita s√≥ se o conte√∫do diferir, cria se faltar e nunca duplica. Se existir mais de uma, mantenha a mais antiga, registre aviso e n√£o apague.
-- Pend√™ncia P3: o menu √© montado no clique a partir do estado real do servidor, ent√£o o Embed n√£o lista t√≥picos. Se o mantenedor decidir listar, a edi√ß√£o acontece em `ensurePanel()`.
+- Mensagens permanentes do bot em `#sua-experiencia`, com Embed e botıes de tÛpicos. AtÈ 25 botıes por mensagem; se houver mais, mensagens permanentes adicionais no prÛprio canal. Sem navegaÁ„o compartilhada.
+- TÌtulo `PERSONALIZE SUA EXPERI NCIA`. RodapÈ contÈm o marcador `las-noches:painel:v1` (com sufixo de p·gina quando houver m˙ltiplas mensagens).
+- Botıes p˙blicos sempre `Secondary` (neutros), pois s„o compartilhados entre membros. Nunca exibir estado personalizado por membro na mensagem p˙blica.
+- `ensurePanel()` È idempotente: localiza mensagens do painel, edita sÛ se diferirem, cria as necess·rias e remove excedentes identificados como painel do bot. Nunca duplica.
 
-## Ao clicar em `painel:abrir`
+## Ao clicar em `painel:t:<roleId>`
 
-1. Autorizar (`MEMBER_ROLE_ID` ou `MODERATOR_ROLE_ID`).
-2. `deferReply` ef√™mero.
-3. Calcular os t√≥picos v√°lidos naquele instante (veja `topic-identity`), ordenados com `localeCompare('pt-BR')`.
-4. Sem nenhum t√≥pico: responder que ainda n√£o h√° t√≥picos dispon√≠veis.
-5. Responder com um `StringSelectMenuBuilder` de `custom_id` `painel:selecionar`: `setMinValues(0)`, `setMaxValues(n)`, uma op√ß√£o por t√≥pico com `value` igual ao ID do cargo, r√≥tulo igual ao nome do cargo e `default: true` para os que o membro j√° tem.
+1. `deferReply` efÍmero imediatamente (prazo de 3s). N„o usar `deferUpdate` para resultado individual.
+2. Validar autorizaÁ„o (`MEMBER_ROLE_ID` ou `MODERATOR_ROLE_ID`).
+3. Serializar por membro com lock `panel:${guildId}:${userId}` (cada usu·rio tem seu prÛprio lock).
+4. Recalcular tÛpicos v·lidos no instante. Validar `roleId` contra tÛpicos v·lidos; se inv·lido, responder efÍmero com seguranÁa sem alterar cargos.
+5. Fazer `guild.members.fetch({ user: userId, force: true })` antes de decidir add/remove. Decidir com base no estado efetivo.
+6. Aplicar apenas o tÛpico clicado com `member.roles.add`/`member.roles.remove`. **Nunca** `member.roles.set`.
+7. Refazer fetch forÁado e confirmar estado efetivo. N„o confiar no cache da interaÁ„o.
+8. Responder efÍmero informando adiÁ„o/remoÁ„o. Se estado n„o confirmado, n„o apresentar sucesso nem cor presumida.
 
-## Ao receber `painel:selecionar` (S6)
+## Mais de 25 tÛpicos
 
-1. Autorizar e `deferUpdate()`.
-2. Recalcular os t√≥picos v√°lidos agora. Os `values` do menu **nunca** s√£o confi√°veis: descarte qualquer valor fora desse conjunto e avise que o t√≥pico n√£o est√° mais dispon√≠vel.
-3. Calcular a diferen√ßa com uma fun√ß√£o pura. `toAdd` s√£o os selecionados que o membro n√£o tem. `toRemove` s√£o os t√≥picos v√°lidos que o membro tem e n√£o foram selecionados.
-4. Aplicar com `member.roles.add(toAdd, motivo)` e `member.roles.remove(toRemove, motivo)`. **Nunca** `member.roles.set`, que apagaria `membro`, `moderador` e outros cargos.
-5. S√≥ IDs de cargos de t√≥picos v√°lidos entram em `add` ou `remove`. `MEMBER_ROLE_ID`, `MODERATOR_ROLE_ID` e cargos fora do sistema nunca aparecem.
-6. Responder com `editReply`, em PT-BR, o que foi adicionado e removido. Se uma das opera√ß√µes falhar, informe o que deu certo e o que n√£o deu.
-
-Adicionar cargo que j√° existe ou remover cargo que n√£o existe √© inofensivo, ent√£o repetir a opera√ß√£o √© seguro.
-
-## Mais de 25 t√≥picos
-
-O menu aceita no m√°ximo 25 op√ß√µes. Implemente pagina√ß√£o s√≥ quando houver mais de 25 t√≥picos. O teto pr√°tico √© baixo: o servidor aceita 50 categorias, uma √© `SERVIDOR`, ent√£o s√£o no m√°ximo 49 t√≥picos e 2 p√°ginas.
-
-- P√°ginas de 25 com bot√µes Anterior e Pr√≥xima, `custom_id` `painel:pagina:N`, tudo sem estado em mem√≥ria.
-- A diferen√ßa considera **s√≥ os t√≥picos da p√°gina exibida**: desmarcar na p√°gina 1 n√£o pode remover cargos da p√°gina 2.
+- Mensagens permanentes adicionais no prÛprio `#sua-experiencia`, cada uma com atÈ 25 botıes. Sem navegaÁ„o compartilhada.
 
 ## Checklist
 
-- O menu √© montado a partir do estado atual, sem lista guardada?
-- `values` validados contra os t√≥picos v√°lidos?
-- S√≥ `add` e `remove` com IDs de t√≥pico, nunca `set`?
-- `membro`, `moderador` e outros cargos preservados em todos os caminhos?
-- Reiniciar o bot e usar o bot√£o do painel antigo funciona?
-- T√≥pico apagado entre abrir o menu e enviar a escolha √© tratado sem erro?
+- Interface montada a partir do estado atual, sem estado compartilhado?
+- `roleId` validado contra tÛpicos v·lidos e p·gina exibida?
+- SÛ `add` e `remove` com IDs de tÛpico, nunca `set`?
+- Refetch do membro no Discord apÛs alteraÁ„o?
+- Cliques do mesmo membro serializados?
+- AparÍncia atualizada imediatamente apÛs cada clique?
+- TÛpico apagado entre abrir e clicar tratado sem erro?
 
 ## Erros comuns
 
-- Usar o nome do t√≥pico como `value` e depois procurar cargo por nome sem validar.
-- Esquecer `default` e fazer o menu parecer vazio para quem j√° tem cargos.
-- Remover cargos de outra p√°gina ao paginar.
-- Cargo do t√≥pico acima do bot: `add` falha com `Missing Permissions`. Veja `permissions-security`.
+- Confiar no cache de cargos da interaÁ„o/member apÛs add/remove.
+- Atualizar UI antes de confirmar estado efetivo no Discord.
+- Permitir cliques concorrentes do mesmo membro causarem estado invertido.
+- Cargo do tÛpico acima do bot: `add`/`remove` falha com `Missing Permissions`. Veja `permissions-security`.
 
-## Refer√™ncias
+## ReferÍncias
 
-- `docs/especificacao.md`, se√ß√£o 8
-- Select menus no guia: https://discordjs.guide/legacy/interactive-components/select-menus
+- `docs/especificacao.md`, seÁ„o 8
+- Buttons: https://discordjs.guide/legacy/interactive-components/buttons

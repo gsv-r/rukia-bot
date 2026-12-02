@@ -22,15 +22,17 @@ function makeCollection(entries = []) {
     get: (id) => map.get(id),
     keys: () => map.keys(),
     values: () => map.values(),
+    entries: () => map.entries(),
     map: (fn) => [...map.values()].map(fn),
-    [Symbol.iterator]: () => map.values(),
+    get size() { return map.size; },
+    [Symbol.iterator]: () => map.entries(),
   };
 }
 
 function makeRequestEmbed(topic, requesterId, status = 'PENDENTE', moderator = '-', phase = 'await_approval', checkpoint = { version: 1, roleId: null, categoryId: null, generalChannelId: null, next: 'await_approval', completed: [] }, reason = '-') {
   return [{
     data: {
-      title: 'PEDIDO DE TÓPICO',
+      title: 'Pedido de tópico',
       footer: { text: 'las-noches:pedido:v2' },
       fields: [
         { name: 'Tópico', value: topic },
@@ -101,28 +103,44 @@ function makeFixedChannels() {
 
 function makeGuild({ approvalMessages = [] } = {}) {
   const fixed = makeFixedChannels();
-  // seed messages
   for (const m of approvalMessages) fixed.approvalMessages.push(m);
   const channels = new Map([[fixed.category.id, fixed.category], [fixed.experience.id, fixed.experience], [fixed.approval.id, fixed.approval]]);
-  const roles = makeCollection([
+  const baseRoles = [
     { id: GUILD_ID, name: '@everyone', managed: false, editable: false, permissions: { bitfield: 0n } },
     { id: MEMBER_ROLE_ID, name: 'membro', managed: false, editable: false, permissions: { bitfield: 0n } },
     { id: MOD_ID, name: 'moderador', managed: false, editable: false, permissions: { bitfield: 0n } },
-  ]);
+  ];
   const guild = {
     id: GUILD_ID,
-    client: { user: { id: BOT_ID }, rest: { get: async () => [] } },
+    __testRoles: new Map(baseRoles.map((r) => [r.id, r])),
+    __testChannels: [...channels.values()].map((c) => ({ id: c.id, name: c.name, type: c.type, parent_id: c.parentId ?? null, parentId: c.parentId ?? null, position: 0, flags: 0 })),
+    client: { user: { id: BOT_ID }, rest: { get: async () => guild.__testChannels } },
     channels: {
       cache: makeCollection([...channels.values()]),
-      fetch: async (id) => id ? (channels.get(id) ?? null) : new Map(channels),
+      fetch: async (id) => id ? (channels.get(id) ?? guild.channels.cache.get?.(id) ?? null) : new Map(channels),
     },
     roles: {
-      cache: roles,
-      fetch: async () => roles,
+      get cache() { return makeCollection([...guild.__testRoles.values()]); },
+      fetch: async () => makeCollection([...guild.__testRoles.values()]),
     },
-    members: { me: { id: BOT_ID } },
+    members: {
+      me: { id: BOT_ID },
+      fetch: async ({ user }) => {
+        const m = guild.__testMembers?.get(user);
+        if (m) return m;
+        return { id: user, guild, roles: { cache: makeCollection([{ id: MEMBER_ROLE_ID }]) }, fetch: async function () { return this; } };
+      },
+    },
   };
   return { guild, fixed };
+}
+
+function addTopicToGuild(guild, { name, roleId, categoryId }) {
+  const role = { id: roleId, name: name.toLowerCase(), managed: false, editable: true, permissions: { bitfield: 0n } };
+  guild.__testRoles.set(roleId, role);
+  const cat = { id: categoryId, name: name.toUpperCase(), type: ChannelType.GuildCategory, parent_id: null, parentId: null, position: 10, flags: 0 };
+  guild.__testChannels.push(cat);
+  guild.channels.cache = makeCollection([...guild.channels.cache.values?.() ?? guild.channels.cache, cat]);
 }
 
 function makeInteraction({ type = 'chat', commandName = 'pedido', customId, values = [], userId = USER_ID, roles = [MEMBER_ROLE_ID], guild, message } = {}) {
@@ -131,7 +149,27 @@ function makeInteraction({ type = 'chat', commandName = 'pedido', customId, valu
   interaction.guild = guild;
   interaction.client = { user: { id: BOT_ID } };
   interaction.user = { id: userId };
-  interaction.member = { roles: { cache: makeCollection(roles.map((id) => ({ id }))) } };
+  const roleSet = new Set(roles);
+  const memberObj = {
+    id: userId,
+    guild,
+    roles: {
+      cache: {
+        has: (id) => roleSet.has(id),
+        get: (id) => roleSet.has(id) ? { id } : undefined,
+        keys: () => roleSet.values(),
+        values: () => [...roleSet].map((id) => ({ id }))[Symbol.iterator](),
+        map: (fn) => [...roleSet].map((id) => fn({ id })),
+        [Symbol.iterator]: () => [...roleSet].map((id) => [id, { id }])[Symbol.iterator](),
+      },
+      add: async (ids) => { for (const id of (Array.isArray(ids) ? ids : [ids])) roleSet.add(id); },
+      remove: async (ids) => { for (const id of (Array.isArray(ids) ? ids : [ids])) roleSet.delete(id); },
+    },
+    fetch: async function () { return memberObj; },
+  };
+  interaction.member = memberObj;
+  guild.__testMembers = guild.__testMembers ?? new Map();
+  guild.__testMembers.set(userId, memberObj);
   interaction.deferred = false;
   interaction.replied = false;
   interaction.commandName = commandName;
@@ -176,7 +214,7 @@ test('interactionCreate: /pedido rejeita sem cargo autorizado', async () => {
   const i = makeInteraction({ guild, roles: ['999999999999999999'] });
   i.__topico = 'valorant';
   await emitInteraction(client, i);
-  assert.ok(i.__edits.some((p) => /permissão/i.test(p.content)));
+  assert.ok(i.__edits.some((p) => /não pode usar esse comando/i.test(p.content)));
 });
 
 test('interactionCreate: /pedido cooldown E6 por membro', async () => {
@@ -188,12 +226,12 @@ test('interactionCreate: /pedido cooldown E6 por membro', async () => {
   const i1 = makeInteraction({ guild, userId: USER_ID, roles: [MEMBER_ROLE_ID] });
   i1.__topico = 'valorant';
   await emitInteraction(client, i1);
-  assert.ok(i1.__edits.some((p) => /enviado para aprovação/i.test(p.content)));
+  assert.ok(i1.__edits.some((p) => /Pedido enviado|esperar um moderador/i.test(p.content)));
 
   const i2 = makeInteraction({ guild, userId: USER_ID, roles: [MEMBER_ROLE_ID] });
   i2.__topico = 'minecraft';
   await emitInteraction(client, i2);
-  assert.ok(i2.__edits.some((p) => /Aguarde/i.test(p.content)));
+  assert.ok(i2.__edits.some((p) => /Espera .*antes de pedir outro tópico/i.test(p.content)));
 });
 
 test('interactionCreate: botão desconhecido responde ação expirada', async () => {
@@ -203,7 +241,7 @@ test('interactionCreate: botão desconhecido responde ação expirada', async ()
   const { guild } = makeGuild();
   const i = makeInteraction({ type: 'button', customId: 'foo:bar', guild });
   await emitInteraction(client, i);
-  assert.ok(i.__replies.some((p) => /expirou|não é reconhecida/i.test(p.content)));
+  assert.ok(i.__replies.some((p) => /não funciona mais/i.test(p.content)));
 });
 
 test('interactionCreate: pedido:recusar exige moderador', async () => {
@@ -220,7 +258,7 @@ test('interactionCreate: pedido:recusar exige moderador', async () => {
   fixed.approvalMessages.push(reqMsg);
   const i = makeInteraction({ type: 'button', customId: 'pedido:recusar', guild, roles: [MEMBER_ROLE_ID], message: reqMsg });
   await emitInteraction(client, i);
-  assert.ok(i.__followUps.some((p) => /não tem permissão/i.test(p.content)));
+  assert.ok(i.__followUps.some((p) => /Só os moderadores podem fazer isso/i.test(p.content)));
 });
 
 test('interactionCreate: pedido:recusar atualiza pedido pendente v2', async () => {
@@ -252,13 +290,13 @@ test('interactionCreate: /pedido cria pedido v2 e localiza duplicata pendente', 
   i1.__topico = 'minecraft';
   await emitInteraction(client, i1);
   assert.equal(fixed.approvalMessages.length, 1);
-  assert.ok(i1.__edits.some((p) => /enviado para aprovação/i.test(p.content)));
+  assert.ok(i1.__edits.some((p) => /Pedido enviado|esperar um moderador/i.test(p.content)));
 
   _resetCooldownsForTests();
   const i2 = makeInteraction({ guild, userId: USER2_ID, roles: [MEMBER_ROLE_ID] });
   i2.__topico = 'minecraft';
   await emitInteraction(client, i2);
-  assert.ok(i2.__edits.some((p) => /Já existe um pedido pendente/i.test(p.content)));
+  assert.ok(i2.__edits.some((p) => /Já tem um pedido desse tópico esperando aprovação/i.test(p.content)));
 });
 
 test('interactionCreate: lock E2 por tópico serializa criação concorrente', async () => {
@@ -282,24 +320,24 @@ test('interactionCreate: lock E2 por tópico serializa criação concorrente', a
   assert.equal(fixed.approvalMessages.length, 1);
 });
 
-test('interactionCreate: painel abrir exige autorização e responde ephemerally', async () => {
-  _resetCooldownsForTests(); _resetGuildLocksForTests();
-  const client = new EventEmitter();
-  registerInteractionCreate(client, CONFIG, { error() {} });
-  const { guild } = makeGuild();
-  const i = makeInteraction({ type: 'button', customId: 'painel:abrir', guild, roles: ['999999999999999999'] });
-  await emitInteraction(client, i);
-  assert.ok(i.__edits.some((p) => /não tem permissão/i.test(p.content)));
-});
-
-test('interactionCreate: painel abrir sem tópicos disponíveis', async () => {
+test('interactionCreate: painel:abrir legado orienta uso do painel em #sua-experiencia', async () => {
   _resetCooldownsForTests(); _resetGuildLocksForTests();
   const client = new EventEmitter();
   registerInteractionCreate(client, CONFIG, { error() {} });
   const { guild } = makeGuild();
   const i = makeInteraction({ type: 'button', customId: 'painel:abrir', guild, roles: [MEMBER_ROLE_ID] });
   await emitInteraction(client, i);
-  assert.ok(i.__edits.some((p) => /Ainda não há tópicos disponíveis/i.test(p.content)));
+  assert.ok(i.__replies.some((p) => /#sua-experiencia/i.test(p.content)));
+});
+
+test('interactionCreate: /personalizar não é roteado como fluxo de seleção', async () => {
+  _resetCooldownsForTests(); _resetGuildLocksForTests();
+  const client = new EventEmitter();
+  registerInteractionCreate(client, CONFIG, { error() {} });
+  const { guild } = makeGuild();
+  const i = makeInteraction({ type: 'chat', commandName: 'personalizar', guild, roles: [MEMBER_ROLE_ID] });
+  await emitInteraction(client, i);
+  assert.ok(i.__replies.some((p) => /Não conheço esse comando/i.test(p.content)));
 });
 
 test('interactionCreate: pedido:aprovar exige moderador', async () => {
@@ -316,7 +354,7 @@ test('interactionCreate: pedido:aprovar exige moderador', async () => {
   fixed.approvalMessages.push(reqMsg);
   const i = makeInteraction({ type: 'button', customId: 'pedido:aprovar', guild, roles: [MEMBER_ROLE_ID], message: reqMsg });
   await emitInteraction(client, i);
-  assert.ok(i.__followUps.some((p) => /não tem permissão/i.test(p.content)));
+  assert.ok(i.__followUps.some((p) => /Só os moderadores podem fazer isso/i.test(p.content)));
 });
 
 test('interactionCreate: pedido:aprovar usa caminho D12 e bloqueia com segurança sem aprovar quando provisionamento não pode concluir', async () => {
@@ -333,7 +371,7 @@ test('interactionCreate: pedido:aprovar usa caminho D12 e bloqueia com seguranç
   fixed.approvalMessages.push(reqMsg);
   const i = makeInteraction({ type: 'button', customId: 'pedido:aprovar', guild, roles: [MOD_ID], userId: MOD_ID, message: reqMsg });
   await emitInteraction(client, i);
-  assert.ok(i.__followUps.some((p) => /bloqueado com segurança|ambíguo|aguardando/i.test(p.content)));
+  assert.ok(i.__followUps.some((p) => /Não deu pra terminar|Deu algo incerto|não tem permissão suficiente|já foi resolvido|Pede ajuda pra alguém da equipe/i.test(p.content)));
   const statusField = reqMsg.embeds[0].data.fields.find((f) => f.name === 'Status');
   assert.equal(statusField.value, 'PENDENTE');
 });
@@ -346,7 +384,7 @@ test('interactionCreate: comando desconhecido responde ephemerally', async () =>
   const { guild } = makeGuild();
   const i = makeInteraction({ guild, commandName: 'naoexiste' });
   await emitInteraction(client, i);
-  assert.ok(i.__replies.some((p) => /não reconhecido/i.test(p.content)));
+  assert.ok(i.__replies.some((p) => /Não conheço esse comando/i.test(p.content)));
 });
 
 test('interactionCreate: select desconhecido responde ação expirada', async () => {
@@ -356,18 +394,20 @@ test('interactionCreate: select desconhecido responde ação expirada', async ()
   const { guild } = makeGuild();
   const i = makeInteraction({ type: 'select', customId: 'foo:bar', guild });
   await emitInteraction(client, i);
-  assert.ok(i.__replies.some((p) => /expirou|não é reconhecida/i.test(p.content)));
+  assert.ok(i.__replies.some((p) => /não funciona mais/i.test(p.content)));
 });
 
-test('interactionCreate: painel selecionar roteia sem lançar erro', async () => {
+test('interactionCreate: painel:t alterna via resposta efêmera (sem deferUpdate)', async () => {
   _resetCooldownsForTests(); _resetGuildLocksForTests();
   const client = new EventEmitter();
   registerInteractionCreate(client, CONFIG, { error() {} });
   const { guild } = makeGuild();
-  const i = makeInteraction({ type: 'select', customId: 'painel:selecionar', values: [], guild, roles: [MEMBER_ROLE_ID] });
+  const i = makeInteraction({ type: 'button', customId: 'painel:t:300000000000000301', guild, roles: [MEMBER_ROLE_ID] });
   await emitInteraction(client, i);
-  assert.ok(i.__updates.length === 1);
-  assert.ok(i.__followUps.length >= 1);
+  assert.equal(i.__updates.length, 0);
+  assert.ok(i.__defers.some((p) => (p?.flags ?? 0) === 64));
+  assert.ok(i.__edits.length >= 1);
+  assert.ok(i.__edits.some((p) => /não está mais disponível|Você entrou em|Você saiu de|Não deu pra|não pode usar esse painel/i.test(p.content)));
 });
 
 
@@ -405,7 +445,7 @@ test('interactionCreate: dois cliques simultâneos de aprovação na mesma mensa
   assert.ok(i1.__followUps.length >= 1);
   assert.ok(i2.__followUps.length >= 1);
   const all = [...i1.__followUps, ...i2.__followUps].map((p) => p.content || '').join('\n');
-  assert.ok(/aprovado|bloqueado|aguardando|processado|ambíguo|não foi possível|já foi processado/i.test(all));
+  assert.ok(/Pronto!|Não deu pra terminar|Deu algo incerto|já foi resolvido|não tem permissão suficiente|Pede ajuda pra alguém da equipe/i.test(all));
 });
 
 
@@ -423,7 +463,79 @@ test('interactionCreate: pedido:aprovar trata exceção inesperada com resposta 
   };
   const i = makeInteraction({ type: 'button', customId: 'pedido:aprovar', guild, message: reqMsg, roles: [MOD_ID], userId: USER2_ID });
   await emitInteraction(client, i);
-  assert.ok(i.__followUps.some((p) => /erro inesperado/i.test(p.content)));
-  assert.equal(i.__followUps.filter((p) => /erro inesperado/i.test(p.content)).length, 1);
+  assert.ok(i.__followUps.some((p) => /Deu um erro ao aprovar/i.test(p.content)));
+  assert.equal(i.__followUps.filter((p) => /Deu um erro ao aprovar/i.test(p.content)).length, 1);
   assert.equal(_hasGuildLockForTests('request:' + GUILD_ID + ':800000000000000099'), false);
+});
+
+test('interactionCreate: clique público em tópico adiciona cargo e abre painel privado efêmero', async () => {
+  _resetCooldownsForTests(); _resetGuildLocksForTests();
+  const { _resetPanelTopicsCacheForTests } = await import('../services/panelService.js');
+  _resetPanelTopicsCacheForTests();
+  const client = new EventEmitter();
+  registerInteractionCreate(client, CONFIG, { error() {} });
+  const { guild } = makeGuild();
+  addTopicToGuild(guild, { name: 'valorant', roleId: '300000000000000301', categoryId: '400000000000000301' });
+  const publicMsg = { id: '500', edit: async () => { throw new Error('public message should not be edited'); } };
+  const i = makeInteraction({ type: 'button', customId: 'painel:t:300000000000000301', guild, roles: [MEMBER_ROLE_ID], message: publicMsg });
+  await emitInteraction(client, i);
+  assert.ok(i.__defers.some((p) => (p?.flags ?? 0) === 64));
+  assert.equal(i.__updates.length, 0);
+  const edit = i.__edits.at(-1);
+  assert.match(edit.content, /Você entrou em/i);
+  const buttons = (edit.components ?? []).flatMap((r) => r.components ?? r.toJSON?.()?.components ?? []).map((c) => c.toJSON?.() ?? c.data ?? c);
+  assert.ok(buttons.some((b) => (b.label === 'valorant') && (b.style === 3)));
+  assert.ok(guild.__testMembers.get(USER_ID).roles.cache.has('300000000000000301'));
+});
+
+test('interactionCreate: clique público em tópico remove cargo e abre painel privado', async () => {
+  _resetCooldownsForTests(); _resetGuildLocksForTests();
+  const { _resetPanelTopicsCacheForTests } = await import('../services/panelService.js');
+  _resetPanelTopicsCacheForTests();
+  const client = new EventEmitter();
+  registerInteractionCreate(client, CONFIG, { error() {} });
+  const { guild } = makeGuild();
+  addTopicToGuild(guild, { name: 'valorant', roleId: '300000000000000301', categoryId: '400000000000000301' });
+  const i = makeInteraction({ type: 'button', customId: 'painel:t:300000000000000301', guild, roles: [MEMBER_ROLE_ID, '300000000000000301'] });
+  await emitInteraction(client, i);
+  const edit = i.__edits.at(-1);
+  assert.match(edit.content, /Você saiu de/i);
+  const buttons = (edit.components ?? []).flatMap((r) => r.components ?? r.toJSON?.()?.components ?? []).map((c) => c.toJSON?.() ?? c.data ?? c);
+  assert.ok(buttons.some((b) => (b.label === 'valorant') && (b.style === 2)));
+  assert.equal(guild.__testMembers.get(USER_ID).roles.cache.has('300000000000000301'), false);
+});
+
+test('interactionCreate: clique no painel privado efêmero alterna e atualiza in-place', async () => {
+  _resetCooldownsForTests(); _resetGuildLocksForTests();
+  const { _resetPanelTopicsCacheForTests } = await import('../services/panelService.js');
+  _resetPanelTopicsCacheForTests();
+  const client = new EventEmitter();
+  registerInteractionCreate(client, CONFIG, { error() {} });
+  const { guild } = makeGuild();
+  addTopicToGuild(guild, { name: 'valorant', roleId: '300000000000000301', categoryId: '400000000000000301' });
+  const ephemeralMsg = { id: '600', flags: { has: (f) => f === 64 } };
+  const i = makeInteraction({ type: 'button', customId: 'painel:alternar:0:300000000000000301', guild, roles: [MEMBER_ROLE_ID], message: ephemeralMsg });
+  await emitInteraction(client, i);
+  assert.ok(i.__updates.length >= 1); // deferUpdate
+  assert.equal(i.__defers.filter((p) => (p?.flags ?? 0) === 64).length, 0); // não cria novo efêmero
+  const edit = i.__edits.at(-1);
+  const buttons = (edit.components ?? []).flatMap((r) => r.components ?? r.toJSON?.()?.components ?? []).map((c) => c.toJSON?.() ?? c.data ?? c);
+  assert.ok(buttons.some((b) => b.label === 'valorant' && b.style === 3));
+});
+
+test('interactionCreate: seleção individual não altera mensagem pública', async () => {
+  _resetCooldownsForTests(); _resetGuildLocksForTests();
+  const { _resetPanelTopicsCacheForTests } = await import('../services/panelService.js');
+  _resetPanelTopicsCacheForTests();
+  const client = new EventEmitter();
+  registerInteractionCreate(client, CONFIG, { error() {} });
+  const { guild } = makeGuild();
+  addTopicToGuild(guild, { name: 'valorant', roleId: '300000000000000301', categoryId: '400000000000000301' });
+  let publicEdited = false;
+  const publicMsg = { id: '500', flags: { has: () => false }, edit: async () => { publicEdited = true; }, update: async () => { publicEdited = true; } };
+  const i = makeInteraction({ type: 'button', customId: 'painel:t:300000000000000301', guild, roles: [MEMBER_ROLE_ID], message: publicMsg });
+  await emitInteraction(client, i);
+  assert.equal(publicEdited, false);
+  assert.equal(i.__updates.length, 0);
+  assert.ok(i.__edits.length >= 1);
 });
