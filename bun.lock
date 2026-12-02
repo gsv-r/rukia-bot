@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "las-noches-bot",
+      "name": "rukia-bot",
       "dependencies": {
         "discord.js": "14.28.1",
       },

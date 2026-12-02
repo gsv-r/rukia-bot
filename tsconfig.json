@@ -2,10 +2,11 @@
   "compilerOptions": {
     "allowJs": true,
     "checkJs": true,
+    "strict": true,
     "noEmit": true,
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "target": "ES2022"
   },
-  "include": ["src/**/*.js", "deploy-commands.js"]
+  "include": ["src/**/*.js", "deploy-commands.js", "scripts/**/*.js"]
 }

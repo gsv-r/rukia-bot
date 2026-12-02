@@ -16,7 +16,7 @@ Em `panelService.js` e nos tratadores `painel:abrir` e `painel:selecionar`. A cr
 ## Mensagem permanente
 
 - Uma única mensagem do bot em `#experiencia`, com Embed e um botão.
-- Título `PERSONALIZE SUA EXPERIÊNCIA`. Descrição: "Escolha os tópicos que deseja acompanhar no LAS NOCHES. Os canais dos tópicos escolhidos aparecerão para você. Você pode alterar suas escolhas quando quiser." Botão `ESCOLHER TÓPICOS` com `custom_id` `painel:abrir`.
+- Título `PERSONALIZE SUA EXPERIÊNCIA`. Descrição: "Escolha os tópicos que deseja acompanhar na Rukia. Os canais dos tópicos escolhidos aparecerão para você. Você pode alterar suas escolhas quando quiser." Botão `ESCOLHER TÓPICOS` com `custom_id` `painel:abrir`.
 - Rodapé com o marcador `las-noches:painel:v1`, usado para localizar a mensagem.
 - `ensurePanel()` é idempotente: localiza, edita só se o conteúdo diferir, cria se faltar e nunca duplica. Se existir mais de uma, mantenha a mais antiga, registre aviso e não apague.
 - Pendência P3: o menu é montado no clique a partir do estado real do servidor, então o Embed não lista tópicos. Se o mantenedor decidir listar, a edição acontece em `ensurePanel()`.

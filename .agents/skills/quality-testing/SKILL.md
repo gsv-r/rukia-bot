@@ -11,7 +11,7 @@ Garantir que o que foi entregue funciona e que o relato do resultado é verdadei
 
 ## Quando usar
 
-Ao final de toda tarefa, ao escrever testes, ao revisar e ao mexer em dependências.
+Ao final de toda tarefa, ao escrever testes, ao revisar, ao mexer em dependências e ao preparar/registrar homologação manual.
 
 ## Verificação obrigatória
 
@@ -20,70 +20,95 @@ bun run verify    # tsc --noEmit, eslint e node --test
 ```
 
 - Informe o que foi executado e o resultado real. Nunca diga que passou sem ter rodado.
-- Se algo não pôde ser verificado (por exemplo, o comportamento no Discord), diga isso explicitamente.
+- Se algo não pôde ser verificado (comportamento Discord real, P5, permissão efetiva), declare explicitamente.
 
 ## Testes automatizados
 
-- Executor: `node:test` com `node:assert/strict`. Sem biblioteca de testes e sem rede.
-- Arquivo `nome.test.js` ao lado do código. O `tsc` também confere os testes.
-- Teste funções puras primeiro; é onde há mais regra e menos custo.
-- `normalizeTopicName`: use a tabela de exemplos de `topic-identity`.
-- `parseRequest`: mensagem válida, sem marcador, de outro autor, campos faltando, status desconhecido.
-- Diferença de cargos do painel: adiciona só o que falta, remove só tópicos válidos desmarcados, preserva cargos fora do sistema, ignora valores fora dos tópicos válidos, restringe à página exibida.
-- Roteamento de `custom_id`: ID conhecido, desconhecido, malformado.
-- Capacidade do servidor: no limite, abaixo, acima.
-- Para serviços com Discord, use objetos falsos pequenos e escritos à mão. Não simule a API inteira.
-- Um teste por comportamento, com nome que descreve o resultado esperado. Arrange, act, assert.
-
-## Teste manual no servidor de teste
-
-Use um servidor e um bot de teste, com `.env` próprio. Nunca teste no servidor de produção.
-
-| Critério de aceitação (seção 15) | Como verificar |
-|---|---|
-| Estrutura criada e sem duplicar | Iniciar duas vezes. Apagar `#aprovar` e a mensagem do painel e reiniciar. |
-| Bot sem `Administrator` | Conferir o cargo do bot e a hierarquia (S1). |
-| Membro não vê `#aprovar` nem aprova | Testar com uma conta só com `membro`. |
-| Aprovar cria cargo, categoria e `#geral` | Aprovar um pedido e conferir nomes e permissões. |
-| Duplicatas bloqueadas | Pedir o mesmo nome duas vezes, e um tópico já existente. |
-| Retomada após falha | Retirar `ManageChannels` do bot, aprovar, ver `PENDENTE`, devolver a permissão e tentar de novo. |
-| Reinício mantém botões | Reiniciar com pedido pendente e aprovar depois. |
-| `#geral` sem anexo nem prévia | Enviar anexo e link com conta do tópico. |
-| Painel preserva outros cargos | Selecionar e desmarcar tópicos com uma conta que tenha cargos extras. |
-| Tópico removido some do painel | Apagar a categoria ou o cargo e abrir o painel. |
+- Executor: `node:test` com `node:assert/strict`. Sem rede real.
+- Arquivo `nome.test.js` ao lado do código. `tsc` confere testes.
+- Priorize funções puras e contratos (parse, normalização, diff, planejamento, classificação D12).
+- Para Discord, use fakes/mocks pequenos escritos à mão. Não simule a API inteira.
+- Cubra caminhos felizes, falhas parciais, ambiguidades D12, retomada, idempotência e autorização.
+- Um teste por comportamento, nome descritivo, Arrange/Act/Assert.
 
 ## Revisão de mudança
 
-- Está alinhada com a especificação e com `docs/decisoes.md`?
+- Alinhada com `docs/especificacao.md` e `docs/decisoes.md`?
 - Segurança: autorização por ID, entrada validada, sem segredo em log, sem permissão nova não aprovada.
-- Idempotência e falha parcial: dá para repetir sem duplicar?
-- O diff é mínimo? Há código morto, `console.log` de depuração ou abstração sem uso?
-- A documentação afetada foi atualizada?
+- Idempotência/falha parcial: repetir não duplica?
+- D12/E5 v2: escrita externa com confirmação; ambíguo não avança nem repete cegamente.
+- Diff mínimo, sem código morto/debug/abstração sem uso.
+- Docs/skills atualizadas quando comportamento mudou.
+
+## Homologação manual (Stage 4D) — pendente
+
+Usar servidor e bot de teste separados de produção. Não declarar concluído sem evidência. Registrar para cada caso: pré-condições, procedimento, resultado esperado, evidência (IDs/timestamps/logs/screenshots seguros), resultado real e condição de interrupção.
+
+### Critérios-base
+
+- Seção 15 de `docs/especificacao.md`.
+- Bloqueios H1-H4 em `docs/decisoes.md` (H5 permanece referência administrativa parcial).
+- Testes manuais abaixo.
+
+### Sequência mínima verificável
+
+1. **Setup idempotente e recuperação da estrutura fixa**
+   - Pré: bot no servidor de teste com permissões mínimas; `SERVIDOR/#experiencia/#aprovar` ausentes ou parcialmente ausentes.
+   - Procedimento: iniciar bot duas vezes; apagar `#aprovar` e/ou mensagem do painel; reiniciar.
+   - Esperado: recursos fixos recriados/reparados sem duplicação; painel único.
+   - Interromper se: duplicatas criadas, recursos de tópico afetados, ou erro de permissão não diagnosticado.
+
+2. **Hierarquia e permissões do bot, membro e moderador**
+   - Pré: cargos `membro`/`moderador` existentes, bot sem Administrator.
+   - Procedimento: inspecionar cargos/permissões; tentar ações com conta membro.
+   - Esperado: membro sem acesso a `#aprovar` e sem ações de moderação; bot com menor privilégio.
+   - Interromper se: bot com Administrator ou cargos-base alterados.
+
+3. **Fluxo `/pedido`, aprovação, recusa e bloqueio de duplicatas**
+   - Pré: estrutura fixa ok.
+   - Procedimento: criar pedido válido; repetir mesmo nome; recusar/aprovar conforme caso; validar cooldown E6.
+   - Esperado: pedido v2 publicado, duplicatas/pedidos pendentes bloqueados, recusa marca RECUSADO sem criar recursos, aprovação segue D12.
+   - Interromper se: duplicata criada, pedido aprovado sem recursos confirmados, ou interação sem resposta.
+
+4. **Criação e privacidade de cargo, categoria e `#geral`**
+   - Pré: pedido aprovado com sucesso.
+   - Procedimento: validar cargo lowercase sem perms, categoria UPPERCASE privada, `#geral` lowercase.
+   - Esperado: `@everyone` sem ViewChannel na categoria; cargo do tópico vê/conversa; moderador/bot conforme desenho.
+   - Interromper se: vazamento de visibilidade ou perms excessivas.
+
+5. **H1/H2: verificação de P5 efetivo e aplicação dos bits do canal pai**
+   - Pré: categoria de tópico criada; cargo do bot com/sem P5 efetivo em cenário controlado.
+   - Procedimento: validar que, com `ViewChannel`, `AttachFiles` e `SendVoiceMessages` efetivos no cargo `LAS NOCHES`, a aprovação prossegue automaticamente; validar que ausência/negação de qualquer bit bloqueia com motivo específico.
+   - Esperado: sem P5 efetivo, bloqueia com motivo específico sem C1-C3; com P5 efetivo no cargo do bot, C1-C3 concluem com bits Cx3 corretos.
+   - Interromper se: bot tenta contornar P5, aplica bits incorretos, ou avança sem confirmação.
+
+6. **H3/H4: acesso do bot ao canal privado e comportamento sem `ViewChannel` efetivo**
+   - Pré: cenário controlado de canal privado.
+   - Procedimento: validar operações necessárias com/sem ViewChannel efetivo conforme H3/H4.
+   - Esperado: comportamento seguro; falha/ambiguidade bloqueia sem duplicação.
+   - Interromper se: escrita cega, perda de acesso não detectada, ou estado inconsistente.
+
+7. **Retomada após bloqueio P5, falhas parciais e reinicialização**
+   - Pré: pedido pendente em checkpoints variados.
+   - Procedimento: simular P5 efetivo ausente/negado no cargo do bot, falha de permissão, reinício do bot, clicar novamente em Aprovar.
+   - Esperado: retoma do checkpoint confirmado, sem duplicar recursos, AMBIGUOUS quando necessário.
+   - Interromper se: duplicação, avanço inseguro, ou perda de PENDENTE sem confirmação.
+
+8. **Painel, seleção múltipla e preservação de cargos não relacionados**
+   - Pré: múltiplos tópicos válidos e membro com cargos extras.
+   - Procedimento: abrir painel, selecionar/desmarcar em páginas, verificar cargos.
+   - Esperado: adiciona/remove apenas tópicos selecionados da página; preserva cargos não gerenciados.
+   - Interromper se: `roles.set`/perda de cargos não relacionados ou alteração fora da página.
 
 ## Dependências
 
-- Adicionar ou trocar exige aprovação, com o motivo e a alternativa sem dependência.
-- Versões exatas, `bun.lock` versionado, `bun audit` depois de atualizar.
-- Atualização: ler as notas de versão, rodar `bun run verify`, testar no servidor de teste.
-- Mantenha `@types/node` na mesma versão maior do Node alvo.
-- Antes de trocar a versão do Node, confirme o status em https://nodejs.org/en/about/previous-releases (use LTS ativo ou de manutenção).
-- Não migre para a v15 do discord.js sem aprovação.
+- Adicionar/trocar exige aprovação. Versões exatas. `bun.lock` versionado. `bun audit` após atualizar.
+- `@types/node` na mesma major do Node alvo. Não migrar discord.js v15 sem aprovação.
 
 ## Definição de pronto
 
-- `bun run verify` executado e sem erros, com o resultado relatado.
-- Critérios de aceitação afetados conferidos, no teste manual ou com a lacuna declarada.
-- Sem segredo nem código morto no diff.
-- Documentação atualizada.
-
-## Erros comuns
-
-- Declarar "funciona" depois de ler o código, sem executar.
-- Testar só o caminho feliz e esquecer falha parcial e reinício.
-- Testar no servidor de produção.
-- Testes que dependem de rede ou de relógio real.
-
-## Referências
-
-- Executor de testes do Node: https://nodejs.org/api/test.html
-- `docs/especificacao.md`, seção 15
+- `bun run verify` executado e sem erros, resultado relatado.
+- Critérios afetados conferidos; lacunas declaradas.
+- Sem segredo/código morto no diff.
+- Docs atualizadas.
+- **Não declarar projeto concluído enquanto critérios manuais pendentes não tiverem evidência.**

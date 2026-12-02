@@ -1,8 +1,8 @@
 {
-  "name": "las-noches-bot",
+  "name": "rukia-bot",
   "version": "0.1.0",
   "private": true,
-  "description": "Bot do servidor LAS NOCHES: pedidos de tópicos, aprovação da moderação e painel de escolha.",
+  "description": "Bot Rukia do servidor LAS NOCHES: pedidos de tópicos, aprovação da moderação e painel de escolha.",
   "type": "module",
   "engines": {
     "node": ">=24"
@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/index.js",
     "deploy": "node --env-file-if-exists=.env deploy-commands.js",
+    "inventory:r0": "bun scripts/collect-r0.js",
     "check": "tsc --noEmit",
     "lint": "eslint .",
     "test": "node --test",

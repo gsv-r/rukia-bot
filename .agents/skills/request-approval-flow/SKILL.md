@@ -7,87 +7,86 @@ description: Use quando for implementar ou alterar o comando /pedido, a mensagem
 
 ## Objetivo
 
-Registrar cada pedido na própria mensagem de `#aprovar`, decidir sem banco de dados e poder retomar qualquer falha sem duplicar recursos.
+Registrar cada pedido na própria mensagem de `#aprovar`, decidir sem banco de dados e retomar com segurança usando checkpoint E5 v2 confirmado (D12/O1), sem duplicar recursos.
 
 ## Quando usar
 
-Em `pedido.js`, nos tratadores de `pedido:aprovar` e `pedido:recusar` e em `topicService.js`. Normalização e validade de tópico estão em `topic-identity`; respostas e prazos em `discord-interactions`.
+Em `pedido.js`, `events/interactionCreate.js`, `services/approvalProvisioning.js`, `services/discordProvisioningAdapter.js`, `services/requestStore.js` e `services/topicProvisioning.js`. Normalização/identidade em `topic-identity`; respostas/prazos em `discord-interactions`; permissões/P5/Cx3 em `permissions-security`.
 
-## Registro do pedido (E5)
+## Registro do pedido (E5 v2, O1)
 
-A mensagem do bot em `#aprovar` é a fonte de verdade. Contrato, versão 1:
+Fonte de verdade: mensagem do bot em `#aprovar`. Sem banco de dados.
 
 | Parte | Conteúdo |
 |---|---|
-| Rodapé do Embed | `las-noches:pedido:v1` (marcador) |
-| Campo `Tópico` | nome normalizado |
-| Campo `Solicitante` | menção `<@ID>`; o ID é lido pelos dígitos |
-| Campo `Status` | `PENDENTE`, `APROVADO` ou `RECUSADO` |
-| Campo `Moderador` | `<@ID>` de quem decidiu, só depois da decisão |
-| Botões (só pendente) | `pedido:aprovar`, `pedido:recusar` |
+| Rodapé | `las-noches:pedido:v2` (novos) ou `las-noches:pedido:v1` (legado, somente leitura) |
+| `Tópico` | nome normalizado, imutável |
+| `Solicitante` | `<@ID>`, imutável |
+| `Status` | `PENDENTE`, `APROVADO`, `RECUSADO` |
+| `Moderador` | `<@ID>` ou `-` |
+| `Progresso` | fase interna fechada |
+| `Checkpoint` | JSON compacto/canônico: `version:1`, `roleId/categoryId/generalChannelId` (Snowflake ou `null`), `next`, `completed[]` |
+| `Último motivo` | texto curto e seguro |
 
-- `parseRequest(message)`: função pura que devolve o registro ou `null`. Aceita só mensagem cujo autor é o bot, com marcador e campos válidos.
-- Ao editar, parta do Embed existente (`EmbedBuilder.from`) e altere só `Status` e `Moderador`, preservando o rodapé.
-- Mensagens de pedido não são apagadas, nem pelo bot nem pela moderação.
+- `parseRequestMessage`/`requestStore`: aceita só mensagem do bot esperado, guild/canal corretos, marcador válido e campos/IDs válidos. Mensagem inválida/adulterada não automatiza.
+- v1 legado: identificável, leitura compatível, **não converter silenciosamente**. Sem checkpoint verificável não pode ser retomado automaticamente; se PENDENTE, bloquear automação e exigir intervenção administrativa.
+- Ao editar, preserve marcador e campos imutáveis. Toda escrita de checkpoint/status deve ser confirmada por releitura antes de considerar persistida.
+- Mensagens de pedido não são apagadas.
 
 ## `/pedido`
 
-1. Autorizar (`MEMBER_ROLE_ID` ou `MODERATOR_ROLE_ID`) e aplicar o intervalo entre pedidos (E6): 30 segundos por membro, em constante configurável, guardado em memória.
+1. Autorizar (`MEMBER_ROLE_ID` ou `MODERATOR_ROLE_ID`) e aplicar cooldown E6 (30s por membro, memória).
 2. `deferReply` efêmero.
-3. Normalizar. Nome inválido: explicar o motivo e parar.
+3. Normalizar/validar nome. Inválido: explicar e parar.
 4. Tópico válido já existe: avisar e parar.
-5. Conferir capacidade do servidor (E1, veja `resilience-limits`).
-6. Adquirir a trava em memória pelo nome do tópico (E2) e soltá-la em `finally`.
-7. Varrer o histórico de `#aprovar` (páginas de 100, `before`, até esgotar) procurando registro do bot com o mesmo tópico em `PENDENTE`. Se achar: avisar e parar.
-8. Publicar o pedido em `#aprovar`, com `allowedMentions` vazio.
-9. Responder ao solicitante, em PT-BR, que o pedido foi enviado.
+5. Conferir capacidade E1.
+6. Trava em memória por nome normalizado do tópico (E2), liberar em `finally`.
+7. Varrer histórico de `#aprovar` (páginas 100, `before`, até esgotar) por mesmo tópico `PENDENTE`. Falha de leitura não conta como ausência.
+8. Publicar pedido E5 v2 com checkpoint inicial, `allowedMentions` vazio.
+9. Responder efêmero ao solicitante.
 
-## Aprovar
+## Aprovar / retomar (D12)
 
-1. Autorizar por `MODERATOR_ROLE_ID`. Se negar: resposta efêmera e nada mais.
+`pedido:aprovar` é usado para aprovação e retomada. Botões estáveis; sem coletores.
+
+1. Autorizar por `MODERATOR_ROLE_ID`.
 2. `deferUpdate()`.
-3. Adquirir a trava em memória pelo ID da mensagem. Se já estiver travada: `followUp` efêmero "em andamento".
-4. Reler a mensagem por REST e confirmar que ainda está `PENDENTE`. A trava some no reinício, então a mensagem é a referência.
-5. Conferir se existe **outro** pedido `PENDENTE` com o mesmo tópico. Se existir: avisar a moderação para recusar um deles e parar.
-6. Garantir cada recurso em ordem, cada um verificado individualmente e criado só se faltar:
-   1. cargo (sem cor personalizada, sem permissões, sem `hoist`, não mencionável);
-   2. categoria, criada já com os overwrites;
-   3. canal `geral` dentro da categoria, criado já com os overwrites.
-7. Recurso existente e válido é reaproveitado. Existente e inválido (cargo com permissões, tipo errado) aborta com aviso à moderação, sem alterar nada.
-8. Garantir o painel (`ensurePanel`, veja `topic-panel`).
-9. Só então editar a mensagem: `Status = APROVADO`, `Moderador = <@id>`, `components: []`, via `editReply`.
-10. Em `finally`, soltar a trava.
+3. Lock por ID da mensagem (`request:<guildId>:<messageId>`), liberar em `finally`.
+4. Reler mensagem por REST e confirmar `PENDENTE`, marcador/shape esperado. v1 legado pendente: bloquear para intervenção administrativa.
+5. Verificar duplicata pendente por tópico (outra mensagem). Se houver, não aprovar.
+6. Executar `processApprovalProvisioning` (orquestrador D12):
+   - deriva próxima operação por `phase/next/completed/IDs` confirmados (O1); **nunca** por `lastReason`.
+   - antes de cada escrita externa: persistir/confirmação pré-escrita de checkpoint.
+   - `executeProvisioningStep` executa **no máximo 1 escrita Discord** por chamada (create role/category/general, put topic overwrite, put moderator overwrite; verify P5 é read-only).
+   - após escrita externa: persistir IDs/progresso e confirmar por releitura antes da próxima escrita.
+   - falha de confirmação ou exceção onde escrita possa ter ocorrido sem prova confiável => **AMBIGUOUS**, bloquear admin quando possível, não avançar, não repetir cegamente.
+   - P5 efetivo verificado por `permissionsFor` na categoria (`ViewChannel`, `AttachFiles`, `SendVoiceMessages`); se ausente/negado/indeterminado, bloquear com motivo específico (sem C1-C3).
+   - garantir painel (`ensurePanel`) antes da finalização.
+   - só finalizar (`APROVADO`, remover componentes) após confirmação de todas as etapas.
+7. Responder `followUp` efêmero seguro conforme resultado (`COMPLETED`, `AMBIGUOUS`, `BLOCKED`, `NOOP`, ou outro status seguro aplicável).
 
-Falha em qualquer passo: registrar o passo e a causa, avisar a moderação por `followUp` efêmero, sem detalhe técnico para membros, e **manter `PENDENTE` com os botões**. Sem rollback. Uma nova tentativa retoma de onde parou.
-
-O solicitante não recebe o cargo. Ele escolhe o tópico no painel como qualquer pessoa.
+Falha inesperada no handler: responder efêmero seguro sem dupla resposta; lock liberado em `finally`.
 
 ## Recusar
 
-Autorizar, `deferUpdate`, travar, reler e confirmar `PENDENTE`, editar para `Status = RECUSADO`, `Moderador = <@id>`, `components: []`. Não cria recurso algum.
+Autorizar moderador, `deferUpdate`, lock por mensagem, reler e confirmar `PENDENTE` v2 automatizável. Editar para `RECUSADO`, `Moderador=<@id>`, `components: []`, confirmar por releitura. Não cria recurso.
 
-## Limite conhecido
+## Retomada e ambiguidades
 
-Um tópico criado à mão entre o pedido e a aprovação é adotado pela aprovação, porque recursos válidos já existentes são reaproveitados. É o preço da retomada segura sem banco de dados.
+- Retomar apenas com checkpoint E5 v2 válido/confirmado. v1 sem checkpoint verificável: não retomar automaticamente.
+- Estado ambíguo: manter seguro, bloquear intervenção administrativa, não repetir criação/adotar por nome.
+- Conflito Cx3 efetivamente verificado: bloquear (não corrigir). Falha de verificação pós-escrita sem conflito verificado: AMBIGUOUS.
+- Sem rollback destrutivo. Recursos válidos existentes podem ser reaproveitados com segurança.
 
 ## Checklist
 
-- O estado vem da mensagem relida, e não de variável ou do clique antigo?
-- Cada recurso é verificado antes de criar?
-- Falhou no meio: o pedido continua `PENDENTE` e os botões continuam lá?
-- A trava é liberada em `finally`?
-- Nenhum coletor, nenhum arquivo de estado?
-- Reiniciar o bot e clicar em um pedido antigo funciona?
-
-## Erros comuns
-
-- Marcar `APROVADO` antes de concluir cargo, categoria, canal e painel.
-- Confiar no conteúdo da mensagem do clique sem reler.
-- Apagar recurso parcial "para limpar".
-- Varrer só a primeira página do histórico.
-- Duplicar categoria porque dois cliques passaram pela mesma checagem sem trava.
+- Estado vem da mensagem relida e confirmada?
+- Cada escrita externa tem pré/pós-confirmação conforme D12?
+- Exceção/falha pós-escrita ambígua => AMBIGUOUS, sem avanço?
+- Travas por tópico/mensagem liberadas em `finally`?
+- Sem coletores, sem persistência externa, sem `lastReason` como estado?
 
 ## Referências
 
-- `docs/especificacao.md`, seções 5, 6, 11 e 14
-- Interações: https://docs.discord.com/developers/interactions/receiving-and-responding
+- `docs/especificacao.md` seções 5, 6, 11, 14, 15
+- `docs/decisoes.md` D12, E5, H1-H4

@@ -7,63 +7,51 @@ description: Use quando for criar ou alterar a rotina que prepara a categoria SE
 
 ## Objetivo
 
-Garantir, a cada início e ao entrar no servidor, que a estrutura fixa existe e está correta, sem duplicar nada e sem sobrescrever personalizações da moderação.
+Garantir, a cada início e ao entrar no servidor, que a estrutura fixa existe e está correta, sem duplicar recursos, sem sobrescrever personalizações de tópicos e sem avançar cegamente diante de duplicidade/ambiguidade.
 
 ## Quando usar
 
-Em `serverSetup.js`, `ready.js` e `guildCreate.js`. A mensagem do painel em si está em `topic-panel`; as permissões em `permissions-security`.
+Em `src/services/serverSetup.js`, `src/services/bootstrapGuild.js`, `src/events/ready.js`, `src/events/guildCreate.js`. Painel: `topic-panel`. Permissões: `permissions-security`.
 
-## Regras obrigatórias
+## Fluxo atual
 
-- Uma função de entrada, `ensureServerSetup(client)`, chamada por `Events.ClientReady` e `Events.GuildCreate`. Ela só age quando o servidor é o de `GUILD_ID`.
-- Sem execução simultânea: guarde a promessa em andamento em variável de módulo e, se chamada de novo, devolva a mesma promessa.
-- Idempotente: a segunda execução seguida não faz nenhuma escrita na API e registra "nada a fazer".
-- Antes de tudo, confira que `MEMBER_ROLE_ID` e `MODERATOR_ROLE_ID` existem no servidor. Se não existirem, registre o nome da variável e pare a rotina.
-- Busque dados atuais (`guild.channels.fetch()`), sem depender do cache.
-- Falha em um passo não derruba o processo. Registre o passo e a causa e pule só o que depende dele.
+- Entrada operacional: `bootstrapGuild({ guild, config, logger })`.
+- `bootstrapGuild` só age no `GUILD_ID` configurado e usa lock por guild (`withGuildLock`/`withKeyLock`) para evitar execução simultânea.
+- Chama `ensureServerSetup(...)`; se setup falhar/bloquear, retorna blockers/warnings e não tenta corrigir painel em estado inválido.
+- Se setup ok, localiza `#experiencia` e chama `ensurePanel(...)`.
 
-## Sequência (seção 10 da especificação)
+## `serverSetup` (estrutura fixa)
 
-1. Identificar o servidor por `GUILD_ID`.
-2. Categoria `SERVIDOR`: procurar por tipo `GuildCategory` e nome exato. Criar se faltar.
-3. `experiencia` e `aprovar`: procurar canais de texto com esses nomes dentro da categoria. Criar só os que faltam.
-4. Aplicar as permissões da matriz de `permissions-security` com `edit` por ID, só nas entradas previstas.
-5. Mensagem do painel em `#experiencia`: localizar por marcador e editar, ou criar.
-6. Reportar categorias de tópico sem cargo correspondente (veja `topic-identity`).
-7. Registrar em log tudo que não foi possível corrigir.
+- Idempotente: segunda execução sem divergência não deve fazer escrita desnecessária.
+- Busca estado atual por fetch (não confiar só no cache).
+- Identifica categoria/canais por tipo e nome dentro do pai correto. Nome igual em outro pai não conta.
+- **Duplicidade:** se houver candidatos duplicados para `SERVIDOR`, `experiencia` ou `aprovar` no escopo correto, **não apagar e não escrever**. Reportar blocker/aviso para intervenção administrativa; adotar comportamento conservador (manter mais antigo apenas onde a regra já implementada permitir sem escrita destrutiva, e nunca excluir duplicatas automaticamente).
+- Cria/repara apenas recursos fixos ausentes ou divergentes previstos. Não recria tópicos removidos pela moderação.
+- Falhas parciais: registrar passo/causa, retornar resultado estruturado; não derrubar processo.
 
-## Como localizar
+## Painel em bootstrap
 
-- Canal ou categoria: por tipo e nome dentro do pai correto. Nome igual em outro pai não conta.
-- Painel: mensagem do próprio bot em `#experiencia` cujo rodapé contém o marcador `las-noches:painel:v1`. Leia o histórico por REST (`messages.fetch`, página de 100, com `before`) até achar ou esgotar.
-- Mais de um resultado: use o mais antigo (menor ID), registre aviso e não apague nada.
+- `ensurePanel` localiza mensagem por marcador `las-noches:painel:v1` no histórico de `#experiencia`.
+- Duplicados: manter mais antigo, avisar, não apagar.
+- Se `ensurePanel` falhar após tentativa de escrita, resultado pode ser ambíguo (`ambiguous/writeAttempted`); bootstrap deve tratar como blocker e não assumir sucesso.
 
-## O que nunca fazer aqui
+## O que nunca fazer
 
-- Recriar cargo, categoria ou canal de tópico. Tópico removido pela moderação continua removido.
-- Mexer nas permissões de categorias de tópico ou de `membro` e `moderador`.
+- Recriar cargo/categoria/canal de tópico. Tópico removido continua removido.
+- Mexer em permissões de categorias de tópicos ou cargos-base `membro`/`moderador`.
 - Apagar duplicatas automaticamente.
-- Enviar uma segunda mensagem de painel quando a primeira existe.
-
-## Padrões de log
-
-Prefixo `[setup]`, um evento por linha, com IDs e sem segredos. Exemplos: `[setup] categoria SERVIDOR criada id=...`, `[setup] painel atualizado`, `[setup] sem permissão ManageChannels, canal aprovar não corrigido`.
+- Enviar segunda mensagem de painel quando já existe uma válida.
+- Assumir sucesso quando houve escrita possivelmente aplicada sem confirmação.
 
 ## Checklist
 
-- Rodar duas vezes seguidas produz só "nada a fazer" na segunda?
-- Duas chamadas simultâneas resultam em uma execução?
+- Duas chamadas simultâneas na mesma guild resultam em execução serializada?
 - Servidor diferente de `GUILD_ID` é ignorado?
-- Apagar `#aprovar` e reiniciar recria o canal, com permissões corretas, sem tocar nos tópicos?
-- Apagar a mensagem do painel e reiniciar cria uma nova, só uma?
-
-## Erros comuns
-
-- Procurar canal pelo nome em todo o servidor e achar um homônimo em outra categoria.
-- Chamar a rotina em `ready` e em `guildCreate` sem trava e duplicar o painel.
-- Usar cache desatualizado e achar que o canal não existe.
+- Duplicidade de recurso fixo bloqueia com segurança e não apaga nada?
+- Falha no painel após tentativa de escrita é reportada como blocker/ambígua conforme aplicável?
+- Reinício repara estrutura fixa ausente sem tocar em tópicos?
 
 ## Referências
 
-- `docs/especificacao.md`, seções 4 e 10
-- GuildChannelManager: https://discord.js.org/docs/packages/discord.js/main/GuildChannelManager%3AClass
+- `docs/especificacao.md` seções 4, 10
+- `docs/decisoes.md` H5 (inventário parcial)

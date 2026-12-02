@@ -46,7 +46,7 @@ Matriz inicial (permitir `+`, negar `-`; entradas não listadas ficam como estã
 | Categoria de tópico | `- ViewChannel` | nada | `+ ViewChannel`, `SendMessages`, `ReadMessageHistory` | `+ ViewChannel`, `SendMessages`, `ReadMessageHistory` (e `ManageChannels` se P1 aprovar) | `+ ViewChannel`, `SendMessages`, `ReadMessageHistory`, `ManageChannels` |
 | `#geral` | herda | nada | `- AttachFiles`, `EmbedLinks`, `SendVoiceMessages` (P5) | sem restrição | herda |
 
-Com a pendência P5 aprovada, os bloqueios ficam só em `#geral`, e a moderação pode liberar anexos em canais extras. Um `Deny` em `SendMessages` já nega implicitamente `AttachFiles` e `EmbedLinks`, por isso `#geral` bloqueia só esses dois e deixa `SendMessages` liberado.
+Com P5 aprovada, os bloqueios ficam só em `#geral`, e a moderação pode liberar anexos em canais extras. A verificação P5 usa permissões efetivas do bot na categoria (`ViewChannel`, `AttachFiles`, `SendVoiceMessages`) concedidas pelo cargo existente `LAS NOCHES`, sem concessão manual por tópico. Um `Deny` em `SendMessages` já nega implicitamente `AttachFiles` e `EmbedLinks`, por isso `#geral` bloqueia só esses dois e deixa `SendMessages` liberado.
 
 ## Autorização
 

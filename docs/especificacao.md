@@ -1,8 +1,8 @@
-# Especificação do projeto: LAS NOCHES
+# Especificação do projeto: Rukia
 
 ## 1. Identidade e objetivo
 
-**Nome do bot: `LAS NOCHES`.**
+**Nome do bot: `RUKIA`.**
 
 O bot será desenvolvido exclusivamente para o servidor **LAS NOCHES**. Seu objetivo atual é permitir que os membros solicitem novos tópicos, que a moderação aprove esses pedidos e que cada pessoa escolha quais tópicos deseja visualizar.
 
@@ -93,7 +93,7 @@ Os nomes seguem esta padronização:
 Qualquer membro com o cargo `membro` poderá utilizar o comando:
 
 ```text
-/pedido nome: valorant
+/pedido tópico: valorant
 ```
 
 O bot deverá normalizar o nome informado antes de verificar duplicatas e criar os recursos. A normalização deverá remover espaços excedentes, converter o nome para lowercase e transformar espaços entre palavras em hífens. A categoria será criada em UPPERCASE a partir desse mesmo nome normalizado.
@@ -113,14 +113,23 @@ Somente membros com o cargo `moderador` podem aprovar ou recusar solicitações.
 
 ### 6.1 A própria mensagem é o registro do pedido
 
-Não será utilizado banco de dados, arquivo JSON ou armazenamento externo para guardar o estado das solicitações. A mensagem publicada em `#aprovar` será a fonte de verdade de cada pedido e deverá conter dados estruturados no Embed:
+Não será utilizado banco de dados, arquivo JSON ou armazenamento externo para guardar o estado das solicitações. A mensagem publicada em `#aprovar` será a fonte de verdade de cada pedido e deverá conter dados estruturados no Embed, com marcador estável no rodapé.
 
-- Nome normalizado do tópico.
-- ID do usuário solicitante.
-- Status: `PENDENTE`, `APROVADO` ou `RECUSADO`.
-- ID do moderador que tomou a decisão, quando houver.
+**Contrato E5 v2 (novos pedidos, marcador `las-noches:pedido:v2`):**
 
-Os botões terão `custom_id` estáveis, por exemplo `pedido:aprovar` e `pedido:recusar`. O manipulador global de `interactionCreate` identificará a ação, lerá os dados da própria mensagem recebida na interação e executará a decisão. Não usar coletores de componentes vinculados a uma sessão/mensagem que deixem de funcionar depois que o processo reiniciar.
+- `Tópico`: nome normalizado, imutável.
+- `Solicitante`: ID/menção do solicitante, imutável.
+- `Status`: `PENDENTE`, `APROVADO` ou `RECUSADO`.
+- `Moderador`: ID/menção de quem decidiu, ou `-`.
+- `Progresso`: fase interna fechada do pedido.
+- `Checkpoint`: JSON compacto e canônico com IDs de recursos (Snowflake decimal canônica ou `null`), próxima etapa e operações concluídas.
+- `Último motivo`: texto curto e seguro.
+
+**Compatibilidade v1:** mensagens antigas com `las-noches:pedido:v1` permanecem legíveis e identificáveis; não são convertidas silenciosamente. Mensagem v1 sem checkpoint verificável não pode ser retomada automaticamente.
+
+Os botões terão `custom_id` estáveis, por exemplo `pedido:aprovar` e `pedido:recusar`. O mesmo `pedido:aprovar` será reutilizado para aprovação e retomada. O manipulador global de `interactionCreate` identificará a ação, lerá os dados da própria mensagem recebida na interação e executará a decisão. Não usar coletores de componentes vinculados a uma sessão/mensagem que deixem de funcionar depois que o processo reiniciar.
+
+Após cada escrita de provisionamento no Discord, o progresso/checkpoint deve ser persistido e confirmado na mensagem original antes da próxima escrita. Se a confirmação falhar, a automação não avança e o status externo permanece `PENDENTE`.
 
 Quando o moderador aprovar ou recusar, o bot editará a mesma mensagem, atualizará o status, registrará quem decidiu e removerá os botões. A mensagem permanecerá no canal como histórico. Portanto, o estado do pedido continua disponível depois de reinicializações. Como esse histórico será a única persistência dos pedidos, mensagens de solicitação não devem ser apagadas pela moderação. Se uma mensagem for apagada, o registro daquele pedido será perdido; se o canal `#aprovar` for excluído, o bot poderá recriar o canal, mas não conseguirá recuperar o histórico apagado.
 
@@ -170,6 +179,7 @@ O bot precisa das permissões necessárias para:
 - Processar comandos slash e componentes interativos.
 
 O bot **não deve receber `Administrator`**. Seu cargo precisa ficar acima dos cargos de tópicos que administra, mas não deve modificar os cargos-base `membro` e `moderador`.
+- Nos overwrites de permissão gerenciados por este fluxo, a entrada do bot deve usar o tipo `Member` com o ID do usuário do bot (decisão D8). `MANAGE_ROLES` permanece pré-condição global para editar permissões e não deve ser incluído em overwrites do bot.
 
 ### 7.2 Permissões do cargo `membro`
 
@@ -212,8 +222,8 @@ Exemplo para a categoria `VALORANT`:
 | `@everyone` | Não | Não | Não |
 | `membro` | Não, por padrão | Não | Não |
 | `valorant` | Sim | Sim | Não |
-| `moderador` | Sim | Sim | Sim, conforme permissões da equipe |
-| Bot | Sim | Sim | Sim, somente para suas funções |
+| `moderador` | Sim | Sim | Sim, por overwrite `ManageChannels` nas categorias de tópicos gerenciadas (P1 aprovado), sem alterar cargos-base |
+| Bot | Sim | Sim | Sim, somente para suas funções; overwrites do bot usam Member ID (D8), sem `ManageRoles` no overwrite |
 
 O canal `#geral` deverá permitir mensagens de texto, mas bloquear anexos e prévias incorporadas de links. Um link pode ser enviado como texto simples, sem prévia. A configuração deverá bloquear também o envio de mensagens de voz, se esse recurso estiver disponível para o tipo de canal utilizado.
 
@@ -239,8 +249,8 @@ Texto inicial sugerido:
 
 **Descrição:**
 
-> Escolha os tópicos que deseja acompanhar no LAS NOCHES.  
-> Os canais dos tópicos escolhidos aparecerão para você.  
+> Escolha os tópicos que deseja acompanhar na Rukia.
+> Os canais dos tópicos escolhidos aparecerão para você.
 > Você pode alterar suas escolhas quando quiser.
 
 **Botão:** `ESCOLHER TÓPICOS`
@@ -312,6 +322,101 @@ A implementação deve ser pequena, mas não pode deixar o servidor em estado in
 - Registrar erros no console sem expor o token ou outros segredos.
 - Não excluir automaticamente recursos parcialmente criados como tentativa de rollback; primeiro verificar o estado e permitir recuperação segura.
 
+### 11.1 Provisionamento, overwrites e P5 (Etapa 3B, regras consolidadas)
+
+As decisões D6-D11 e P1/P5 estão aprovadas em `docs/decisoes.md`. Esta seção consolida regras técnicas; não libera implementação sem homologação.
+
+#### Arquitetura e responsabilidades
+
+- `topicService.js`: consulta, normalização, identidade e capacidade. Somente leitura.
+- `topicProvisioning.js`: criação/reconciliação de recursos Discord (cargo, categoria, `#geral`, overwrites, P5), verificação de estado fresco e retomada. Não duplicar identidade/capacidade.
+
+#### P1, identidade do bot e inventário
+
+- P1 aprovado: `moderador` recebe `ManageChannels` por overwrite nas categorias de tópicos gerenciadas pelo bot, sem alterar cargos-base.
+- D8 aprovado: overwrites do bot usam entrada `Member` com ID do usuário do bot. `MANAGE_ROLES` é pré-condição global e não deve ser incluído em overwrite do bot.
+- D9 aprovado: conceder `ViewChannel` mínimo ao bot antes da inspeção, sujeito a escopo controlado e homologação.
+- I2 aprovado: confirmação administrativa formal do inventário, com responsável, data e reconciliação.
+
+#### P5 e pré-condições de permissão
+
+- P5 aprovado: bloquear anexos, prévias incorporadas e mensagens de voz somente em `#geral`; categoria sem bloqueio; canais extras herdam; moderação pode liberar.
+- Caminho aprovado: usar exclusivamente o cargo existente `LAS NOCHES` do bot, com verificação pelas permissões efetivas na categoria (`permissionsFor`). Exigir efetivamente `ViewChannel`, `AttachFiles` e `SendVoiceMessages`; se algum bit estiver ausente, negado ou indeterminado, bloquear com motivo específico. Sem concessão manual por tópico e sem criação de cargos adicionais.
+- Não presumir que o bot possa conceder a si próprio bits ausentes por overwrite por categoria; a pré-condição é a concessão única no cargo `LAS NOCHES`.
+
+#### Semântica do PUT de overwrite
+
+- `PUT /channels/{channel.id}/permissions/{overwrite.id}` deve ser tratado como escrita dos valores completos de `allow` e `deny` do overwrite identificado (não delta implícito). A operação modifica o overwrite identificado; não usar para substituir outros overwrites.
+- Antes de qualquer PUT, obter estado fresco por REST; não confiar apenas em cache.
+
+#### Validação estrita de bitfields (antes de BigInt)
+
+A origem dos valores deve ser conhecida pelo chamador.
+
+1. **Origem/tipo:** REST aceita apenas string decimal canônica (`/^[0-9]+$/`). discord.js normalizado aceita `bigint` ou instância real de `PermissionsBitField` cujo `bitfield` seja `bigint`; distinguir instância real de objeto arbitrário com propriedade semelhante. Rejeitar `number`, `null`, `undefined`, vazio, boolean, objeto arbitrário, string vazia/malformada/negativa/hex/bin/ científica.
+2. **Formato textual:** rejeitar vazio, espaços, sinal, prefixos, underscores, notação científica, não ASCII. Não usar `Number`, `parseInt`, `+value` ou coerção permissiva.
+3. **Conversão:** `BigInt(text)` apenas após validação; qualquer exceção bloqueia. Não mapear inválido para `0n`.
+4. **Confirmação:** `typeof A0 === 'bigint' && typeof D0 === 'bigint'`.
+5. **Sinal:** `A0 >= 0n && D0 >= 0n`.
+6. **Cx3 aprovado:** executar pré-validações de conflito.
+7. **Só então** compor e verificar invariantes.
+
+Falha em qualquer etapa: não executar PUT, manter `PENDENTE`, registrar diagnóstico sem segredos.
+
+#### Cx3 e composição de bitfields
+
+Máscaras (BigInt):
+
+```text
+M_P5_DENY  = AttachFiles | EmbedLinks | SendVoiceMessages
+M_P5_ALLOW = ViewChannel | SendMessages | ReadMessageHistory
+M_MANAGED  = M_P5_DENY | M_P5_ALLOW
+```
+
+Pré-validação obrigatória:
+
+```text
+A0 >= 0n
+D0 >= 0n
+(A0 & D0) == 0n
+((A0 & M_P5_DENY) | (D0 & M_P5_ALLOW)) == 0n
+```
+
+Se qualquer condição falhar: não executar PUT, manter `PENDENTE`, registrar bits conflitantes, não corrigir automaticamente.
+
+Composição somente após pré-validação:
+
+```text
+A1 = (A0 & ~M_MANAGED) | M_P5_ALLOW
+D1 = (D0 & ~M_MANAGED) | M_P5_DENY
+```
+
+Cx3: bloquear conflitos em bits administrados; preencher bits administrados neutros; preservar exatamente bits não administrados.
+
+Invariantes antes da escrita:
+
+```text
+(A1 & D1) == 0n
+(A1 & M_P5_ALLOW) == M_P5_ALLOW
+(D1 & M_P5_DENY) == M_P5_DENY
+(A1 & ~M_MANAGED) == (A0 & ~M_MANAGED)
+(D1 & ~M_MANAGED) == (D0 & ~M_MANAGED)
+```
+
+`allow` e `deny` enviados à API devem ser serializados como strings decimais.
+
+#### Concorrência e verificação
+
+- Lock interno por recurso para evitar execuções simultâneas na mesma instância.
+- Releitura REST imediatamente antes do PUT; abortar e reavaliar se houver divergência.
+- Leitura REST posterior ao PUT; comparar bitfields efetivos e confirmar outros overwrites/bits não administrados intactos.
+- Não há garantia de atomicidade contra alterações administrativas concorrentes entre leitura e escrita.
+- Qualquer falha ou divergência mantém o pedido `PENDENTE`. Nenhuma aprovação parcial.
+
+#### Bloqueios de homologação
+
+Não transformar viabilidade documental em comportamento homologado. Permanecem pendentes de homologação: Q1 (concessão administrativa manual de AttachFiles/SendVoiceMessages ao bot na categoria), Q2 (uso efetivo dos bits do canal pai na edição de `#geral`), acesso efetivo do bot após criar `#geral` fechado, operações relevantes sem `ViewChannel` efetivo e inventário de canais ocultos/inacessíveis.
+
 ## 12. Estrutura de código recomendada
 
 A estrutura deve ser modular, mas sem camadas ou arquivos desnecessários:
@@ -328,6 +433,7 @@ discord-bot/
 │   ├── services/
 │   │   ├── serverSetup.js
 │   │   ├── topicService.js
+│   │   ├── topicProvisioning.js
 │   │   └── panelService.js
 │   └── index.js
 ├── deploy-commands.js
@@ -345,7 +451,8 @@ Responsabilidades:
 - `serverSetup.js`: garante a categoria `SERVIDOR`, seus canais fixos, as permissões e a mensagem Embed.
 - `pedido.js`: define o comando `/pedido` e publica a solicitação.
 - `interactionCreate.js`: trata aprovações, recusas e interações do painel por meio de um manipulador global, sem coletores temporários em memória.
-- `topicService.js`: normaliza nomes, verifica duplicatas e cria cargos, categorias e o canal `#geral` com as permissões corretas; também permite retomar uma criação parcialmente concluída.
+- `topicService.js`: consulta, normalização, identidade, capacidade e leitura do estado de tópicos no Discord; não cria nem reconcilia recursos de provisionamento.
+- `topicProvisioning.js`: cria e reconcilia cargo, categoria e `#geral` de tópicos, aplica permissões/P5, verifica estado fresco e retoma falhas parciais; não deve duplicar a lógica de identidade/capacidade de `topicService.js`.
 - `panelService.js`: identifica os tópicos existentes, cria ou atualiza o Embed e aplica os cargos escolhidos.
 - `deploy-commands.js`: registra os comandos slash no Discord.
 - `tsconfig.json`: configura somente a verificação estática dos arquivos JavaScript.
@@ -390,6 +497,8 @@ Não adicionar banco de dados, ORM, dashboard web, sistema de logs em canal sepa
 - Não haverá banco de dados, JSON de solicitações ou armazenamento externo. O Discord será a fonte de verdade para os pedidos e para os tópicos existentes.
 
 ## 15. Critérios de aceitação
+
+A presença de código e testes automatizados não substitui a homologação manual em servidor Discord de teste. A Stage 4D em `docs/decisoes.md` formaliza a preparação/execução/evidência. Não declarar o projeto concluído sem evidência dos critérios abaixo e dos bloqueios H1-H4.
 
 O projeto estará pronto quando:
 

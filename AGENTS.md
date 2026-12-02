@@ -6,10 +6,11 @@ Precedência: pedido explícito do mantenedor no chat, depois `docs/especificaca
 
 ## Projeto
 
-Bot de Discord exclusivo do servidor LAS NOCHES. Um único fluxo: o membro pede um tópico com `/pedido`, a moderação aprova ou recusa em `#aprovar`, o bot cria cargo, categoria e `#geral`, e cada membro escolhe seus tópicos no painel de `#experiencia`. Não há banco de dados: o Discord é a fonte de verdade.
+Bot de Discord **Rukia**, exclusivo do servidor LAS NOCHES. Um único fluxo: o membro pede um tópico com `/pedido`, a moderação aprova ou recusa em `#aprovar`, o bot cria cargo, categoria e `#geral`, e cada membro escolhe seus tópicos no painel de `#experiencia`. Não há banco de dados: o Discord é a fonte de verdade.
 
 - Requisitos: `docs/especificacao.md`
 - Decisões, pendências e fontes: `docs/decisoes.md`
+- Estado atual: fluxo completo implementado em código (bootstrap, `/pedido`, aprovação D12/E5 v2, provisionamento, painel) com testes automatizados; homologação final manual em servidor de teste (Stage 4D) formalizada em `docs/decisoes.md`, pendente de execução e evidência.
 
 ## Comandos
 
@@ -23,7 +24,7 @@ bun run start     # inicia o bot (lê .env se existir)
 bun run deploy    # registra os slash commands no servidor
 ```
 
-`bun run check` só passa depois que existir ao menos um arquivo `.js` em `src/` (o `tsc` acusa erro TS18003 sem entradas).
+`bun run verify` é a validação padrão antes de declarar uma tarefa pronta. Execute comandos de teste específicos quando quiser feedback rápido, mas relate o resultado do `verify` na entrega final.
 
 ## Stack
 
@@ -45,19 +46,31 @@ las-noches-bot/
 │   └── decisoes.md           # decisões, pendências, fontes
 ├── .agents/skills/           # skills (uma pasta por skill, com SKILL.md)
 ├── src/
-│   ├── commands/             # pedido.js
-│   ├── events/               # ready.js, guildCreate.js, interactionCreate.js
-│   ├── services/             # serverSetup.js, topicService.js, panelService.js
+│   ├── commands/             # pedido.js (+ testes)
+│   ├── events/               # ready.js, guildCreate.js, interactionCreate.js (+ testes)
+│   ├── services/             # bootstrap/setup, tópicos, provisionamento D12, painel, pedidos, locks, cooldowns, canais fixos, inventário (+ testes)
 │   └── index.js
+├── scripts/                  # scripts auxiliares (ex.: coleta R0/H5)
+├── reports/                  # relatórios gerados (quando aplicável)
 ├── deploy-commands.js
 ├── eslint.config.js
 ├── tsconfig.json
 ├── package.json
+├── bun.lock
 ├── .env.example
 └── .gitignore
 ```
 
-`src/` hoje só tem pastas vazias. Os arquivos acima são criados na implementação.
+Arquivos de serviço relevantes (nomes podem evoluir, responsabilidades não devem se espalhar):
+- `serverSetup.js`: estrutura fixa `SERVIDOR/#experiencia/#aprovar` e permissões.
+- `bootstrapGuild.js`: bootstrap idempotente por guild com lock.
+- `topicService.js`: normalização, identidade, capacidade e leitura de tópicos.
+- `topicProvisioning.js`: planejamento/reconciliação de provisionamento de tópico.
+- `discordProvisioningAdapter.js`: operações Discord de provisionamento (inclui passos D12 unitários).
+- `approvalProvisioning.js`: orquestrador D12/E5 v2 da aprovação.
+- `requestStore.js`: contrato/parse/persistência confirmada de pedidos v2/v1.
+- `panelService.js`: painel permanente e seleção de tópicos.
+- `guildLock.js`, `cooldowns.js`, `fixedChannels.js`, `inventoryReport.js`: utilitários/serviços de apoio.
 
 ## Como trabalhar
 
